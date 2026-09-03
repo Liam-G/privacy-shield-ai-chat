@@ -72,15 +72,12 @@ https://github.com/Liam-G/privacy-shield-ai-chat/blob/main/PRIVACY.md
 
 ## Assets
 
-Required:
+- Icon 128×128: `icons/icon-128.png` (in the package)
+- Screenshot 1280×800: `store/screenshots/01-screenshot-1280x800.png`
+- Small promo tile 440×280: `store/small-tile-440x280.png`
+- Marquee promo tile 1400×560: `store/marquee-1400x560.png`
 
-- Icon 128×128: `icons/icon-128.png` (already in the package)
-- At least one screenshot, 1280×800 or 640×400, PNG or JPEG, no alpha. See `store/screenshots/README.md`.
-
-Optional:
-
-- Small promo tile 440×280
-- Marquee promo tile 1400×560
+Sources and render instructions are in `store/design/` and `store/screenshots/README.md`.
 
 ## Distribution
 

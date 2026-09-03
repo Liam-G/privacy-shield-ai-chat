@@ -1,0 +1,57 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><style>
+body{position:relative;background:#0d1f1b}
+.wrap{position:absolute;inset:0;padding:44px 56px;display:grid;grid-template-columns:1.25fr 1fr;gap:36px;align-items:stretch}
+.chat{position:relative;background:#f7faf9;color:#17312c;border-radius:18px;box-shadow:0 30px 70px rgba(0,0,0,.45);overflow:hidden;display:flex;flex-direction:column}
+.bar{height:44px;background:#fff;border-bottom:1px solid #e3ebe8;display:flex;align-items:center;gap:8px;padding:0 16px;font-size:13px;color:#6c8480}
+.bar i{width:11px;height:11px;border-radius:50%;background:#dfe7e4;display:inline-block}
+.bar .url{margin-left:14px;background:#eef3f1;border-radius:8px;padding:5px 12px;flex:1;color:#3d514c}
+.msgs{padding:30px 34px;display:flex;flex-direction:column;gap:22px;font-size:17px;line-height:1.55;flex:1}
+.u{align-self:flex-end;background:#e6f2ee;border-radius:18px 18px 4px 18px;padding:14px 18px;max-width:82%}
+.a{max-width:92%}
+.a .who{font-size:12px;font-weight:600;color:#6c8480;margin-bottom:6px;text-transform:uppercase;letter-spacing:.08em}
+.chat .real{background:#fff2d6;border-color:#f0cf87;color:#6c4d0f}
+.badge{display:inline-flex;align-items:center;gap:6px;background:#167a68;color:#fff;font-size:13px;font-weight:600;border-radius:999px;padding:5px 12px;margin-top:12px}
+.side{display:flex;flex-direction:column;justify-content:center;gap:26px}
+h1{font-size:44px;line-height:1.05;letter-spacing:-.03em;font-weight:800}
+h1 span{color:#7ff5cf}
+.sub{font-size:19px;color:#b9d9d0;line-height:1.45}
+.net{background:rgba(255,255,255,.04);border:1px solid rgba(127,245,207,.2);border-radius:18px;padding:22px 24px;font-size:16px;line-height:1.6}
+.net .lbl{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#8fb3a9;margin-bottom:10px;display:flex;gap:8px;align-items:center}
+.net code{font-family:"JetBrains Mono",ui-monospace,monospace;color:#c8e8de;font-size:14px;display:block;white-space:pre-wrap}
+.brand{display:flex;align-items:center;gap:12px}
+.brand .icon{width:40px;height:40px}
+.brand b{font-size:18px}
+
+.pop{position:absolute;left:34px;bottom:40px;width:330px;background:#fff;color:#17312c;border:1px solid #dce8e4;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.25);padding:14px 16px;font-size:13px}
+.pop .h{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;margin-bottom:10px}
+.pop .h .icon{width:22px;height:22px}
+.pop .sw{margin-left:auto;width:34px;height:20px;border-radius:999px;background:#167a68;position:relative}
+.pop .sw:after{content:"";position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff}
+.pop .g{display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;color:#3d514c}
+.pop .g span:before{content:"✓ ";color:#167a68;font-weight:700}
+.pop .t{margin-top:10px;background:#f2f7f5;border:1px solid #dce8e4;border-radius:8px;padding:7px 9px;color:#687d78}
+.pop .t b{color:#17312c;font-weight:600}
+</style></head><body><div class="bg"></div><div class="wrap">
+<div class="chat">
+ <div class="bar"><i></i><i></i><i></i><span class="url">chatgpt.com</span></div>
+ <div class="msgs">
+  <div class="u">Draft a reminder to <span class="real">Anna Meier</span> (<span class="real">anna@meier.ch</span>) about invoice <span class="real">CH93 0076 2011 6238 5295 7</span>.</div>
+  <div class="a"><div class="who">ChatGPT</div>
+   Hi <span class="real">Anna Meier</span>,<br>a quick reminder that the invoice payable to <span class="real">CH93 0076 2011 6238 5295 7</span> is due Friday. I have sent a copy to <span class="real">anna@meier.ch</span>. Thanks!
+   <div><span class="badge"><span class="dot"></span>3 protected</span></div>
+  </div>
+ </div>
+ <div class="pop"><div class="h"><div class="icon"></div>Privacy Shield<span class="sw"></span></div>
+  <div class="g"><span>People</span><span>Email &amp; phone</span><span>Bank &amp; cards</span><span>Identity</span><span>Addresses</span><span>Keys &amp; passwords</span></div>
+  <div class="t">Always replace: <b>Project Nightingale</b></div></div>
+</div>
+<div class="side">
+ <div class="brand"><div class="icon"></div><b>Privacy Shield</b></div>
+ <h1>A condom<br>for <span>AIs.</span></h1>
+ <div class="sub">What you see is real. What the AI gets is not.</div>
+ <div class="net"><div class="lbl"><span class="dot"></span>Request actually sent</div>
+<code>"Draft a reminder to ⟦PSH_PERSON_4uTjS8⟧
+ (⟦PSH_EMAIL_A1b2Kq⟧) about invoice
+ ⟦PSH_IBAN_p0Zw3R⟧."</code></div>
+</div>
+</div></body></html>
