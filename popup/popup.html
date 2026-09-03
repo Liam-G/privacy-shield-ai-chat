@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Privacy Shield</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7.1-4.4 11.8-11 14C9.4 26.8 5 22.1 5 15V7l11-4Z"/><path class="mark-line" d="m11.5 16 3 3 6.5-7"/></svg>
+        </div>
+        <div>
+          <h1>Privacy Shield</h1>
+          <p id="summary">Loading…</p>
+        </div>
+        <label class="switch" title="Enable protection">
+          <input id="enabled" type="checkbox">
+          <span></span>
+        </label>
+      </header>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <label for="retention">Cleartext mappings</label>
+            <small>Needed to restore aliases in the page</small>
+          </div>
+          <select id="retention">
+            <option value="session">Until Chrome closes</option>
+            <option value="persistent">On this device</option>
+          </select>
+        </div>
+        <label class="check-row">
+          <span>
+            <strong>Fail closed</strong>
+            <small>Block a chat request if it cannot be inspected</small>
+          </span>
+          <input id="failClosed" type="checkbox">
+        </label>
+      </section>
+
+      <aside class="scope-note">
+        <strong>Typed text only</strong>
+        <span>Attachments, images, voice, connectors, and browser tools are not anonymized.</span>
+      </aside>
+
+      <section class="card">
+        <h2>Protected data</h2>
+        <div id="categories" class="category-grid"></div>
+      </section>
+
+      <section class="card">
+        <label for="customTerms">Always replace</label>
+        <small>One client name, project, or private phrase per line</small>
+        <textarea id="customTerms" rows="4" placeholder="Project Nightingale&#10;Example Client"></textarea>
+      </section>
+
+      <div id="notice" role="status"></div>
+      <footer>
+        <button id="clear" class="secondary" type="button">Clear mappings</button>
+        <button id="save" type="button">Save</button>
+      </footer>
+    </main>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

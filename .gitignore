@@ -1,0 +1,29 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Dependencies (none at runtime, but keep tooling out of the tree)
+node_modules/
+package-lock.json
+
+# Build and packaging output
+dist/
+*.zip
+*.crx
+*.pem
+
+# Test and audit artifacts
+coverage/
+output/
+.playwright-cli/
+test-results/
+
+# Local environment
+.env
+.env.*
+
+# Not published yet
+SECURITY_REVIEW.md

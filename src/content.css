@@ -1,0 +1,42 @@
+#privacy-shield-indicator {
+  align-items: center;
+  background: rgba(17, 31, 29, 0.94);
+  border: 1px solid rgba(96, 216, 186, 0.32);
+  border-radius: 999px;
+  bottom: 18px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.22);
+  color: #effffb;
+  display: flex;
+  font: 600 12px/1.2 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  gap: 7px;
+  opacity: 0;
+  padding: 8px 11px;
+  pointer-events: none;
+  position: fixed;
+  right: 18px;
+  transform: translateY(8px);
+  transition: opacity 160ms ease, transform 160ms ease;
+  z-index: 2147483647;
+}
+
+#privacy-shield-indicator.privacy-shield-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#privacy-shield-indicator .privacy-shield-dot {
+  background: #54d6b2;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(84, 214, 178, 0.14);
+  height: 7px;
+  width: 7px;
+}
+
+#privacy-shield-indicator.privacy-shield-danger {
+  border-color: rgba(255, 119, 112, 0.44);
+}
+
+#privacy-shield-indicator.privacy-shield-danger .privacy-shield-dot {
+  background: #ff776f;
+  box-shadow: 0 0 0 3px rgba(255, 119, 112, 0.14);
+}
