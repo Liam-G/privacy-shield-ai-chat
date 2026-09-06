@@ -19,12 +19,14 @@ cleartext browser UI ← local restoration ← ⟦PSH_EMAIL_A1b2…⟧ ← respo
 
 ## Install
 
+[**Chrome Web Store**](https://chromewebstore.google.com/detail/fgjdijkdabjpcnboenmpnbapbjhebcej)
+
+### From source
+
 1. Clone this repository.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the repository directory.
 4. Reload any open ChatGPT or Claude tabs and pin **Privacy Shield**.
-
-A Chrome Web Store listing is in preparation.
 
 ## How it works
 
