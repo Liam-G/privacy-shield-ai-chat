@@ -1,46 +1,20 @@
 import {
-  DEFAULT_SETTINGS,
-  TOKEN_PATTERN_SOURCE,
-  anonymizeJsonBody,
-  normalizeValue,
-  placeholder
-} from "./anonymizer.js";
+  ALLOWED_HOSTS,
+  MAX_TOKENS_PER_LOOKUP,
+  SETTINGS_KEY,
+  VAULT_KEY,
+  IndexedVault,
+  completeSettings,
+  sanitizePayload
+} from "./vault.js";
 
-const SETTINGS_KEY = "privacyShieldSettings";
-const VAULT_KEY = "privacyShieldVaultV1";
-const MAX_BODY_BYTES = 4 * 1024 * 1024;
-const MAX_MAPPINGS = 10_000;
-const MAX_CUSTOM_TERMS = 100;
-const MAX_CUSTOM_TERM_LENGTH = 200;
-const MAX_TOKENS_PER_LOOKUP = 500;
-const ALLOWED_HOSTS = new Set(["chatgpt.com", "chat.openai.com", "claude.ai"]);
-const TOKEN_PATTERN = new RegExp(`^${TOKEN_PATTERN_SOURCE}$`);
 let vaultQueue = Promise.resolve();
+const vaultCache = new Map();
 
 const storageAccessReady = Promise.all([
   chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
   chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
 ]);
-
-function completeSettings(raw = {}) {
-  const source = raw && typeof raw === "object" ? raw : {};
-  const categories = Object.fromEntries(
-    Object.keys(DEFAULT_SETTINGS.categories).map((key) => [key, source.categories?.[key] !== false])
-  );
-  return {
-    enabled: source.enabled !== false,
-    failClosed: source.failClosed !== false,
-    retention: source.retention === "persistent" ? "persistent" : "session",
-    customTerms: Array.isArray(source.customTerms)
-      ? source.customTerms
-          .filter((term) => typeof term === "string")
-          .map((term) => term.trim().slice(0, MAX_CUSTOM_TERM_LENGTH))
-          .filter(Boolean)
-          .slice(0, MAX_CUSTOM_TERMS)
-      : [],
-    categories
-  };
-}
 
 function senderPage(sender) {
   if (sender.id !== chrome.runtime.id || !sender.tab || typeof sender.url !== "string") return null;
@@ -52,27 +26,10 @@ function senderPage(sender) {
   }
 }
 
-function providerFamily(hostname) {
-  if (hostname === "chatgpt.com" || hostname === "chat.openai.com") return "openai";
-  if (hostname === "claude.ai") return "anthropic";
-  return null;
-}
-
 function assertExtensionPage(sender) {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(""))) {
     throw new Error("Privacy Shield rejected an untrusted extension message.");
   }
-}
-
-function validMapping(mapping) {
-  return mapping
-    && typeof mapping.scope === "string"
-    && mapping.scope.length <= 512
-    && typeof mapping.label === "string"
-    && typeof mapping.normalized === "string"
-    && typeof mapping.value === "string"
-    && typeof mapping.placeholder === "string"
-    && TOKEN_PATTERN.test(mapping.placeholder);
 }
 
 async function settings() {
@@ -80,43 +37,34 @@ async function settings() {
   return completeSettings(stored[SETTINGS_KEY]);
 }
 
-function storageFor(retention) {
-  return retention === "persistent" ? chrome.storage.local : chrome.storage.session;
+function areaNameFor(retention) {
+  return retention === "persistent" ? "local" : "session";
 }
 
-async function readVault(area) {
-  const stored = await area.get(VAULT_KEY);
-  const vault = stored[VAULT_KEY];
-  return vault && Array.isArray(vault.mappings)
-    ? { mappings: vault.mappings.filter(validMapping).slice(0, MAX_MAPPINGS) }
-    : { mappings: [] };
+function storageArea(name) {
+  return name === "local" ? chrome.storage.local : chrome.storage.session;
 }
 
-async function writeVault(area, vault) {
-  if (vault.mappings.length > MAX_MAPPINGS) {
-    throw new Error(`Privacy Shield reached its ${MAX_MAPPINGS}-mapping safety limit. Clear local mappings to continue.`);
-  }
-  await area.set({ [VAULT_KEY]: vault });
-}
-
-function conversationId(url, body, tabId) {
-  try {
-    const payload = JSON.parse(body);
-    const keys = ["conversation_id", "conversationId", "chat_conversation_uuid", "chatConversationUuid"];
-    for (const key of keys) {
-      if (typeof payload[key] === "string" && payload[key]) return `${new URL(url).hostname}:${payload[key].slice(0, 256)}`;
+async function getVault(areaName, maxEntries) {
+  const cached = vaultCache.get(areaName);
+  if (cached) {
+    if (maxEntries && cached.maxEntries !== maxEntries) {
+      cached.maxEntries = maxEntries;
+      if (cached.enforceCapacity() > 0) await saveVault(areaName, cached);
     }
-  } catch {
-    // Parsing and fail-closed handling happen in the anonymizer.
+    return cached;
   }
-  try {
-    const parsed = new URL(url);
-    const match = parsed.pathname.match(/\/(?:c|chat_conversations)\/([A-Za-z0-9_-]{8,})/);
-    if (match) return `${parsed.hostname}:${match[1]}`;
-    return `${parsed.hostname}:tab:${tabId ?? "unknown"}`;
-  } catch {
-    return `unknown:tab:${tabId ?? "unknown"}`;
-  }
+  const area = storageArea(areaName);
+  const stored = await area.get(VAULT_KEY);
+  const raw = stored[VAULT_KEY];
+  const vault = new IndexedVault(raw?.mappings || [], { maxEntries });
+  vaultCache.set(areaName, vault);
+  return vault;
+}
+
+async function saveVault(areaName, vault) {
+  const area = storageArea(areaName);
+  await area.set({ [VAULT_KEY]: vault.serialize() });
 }
 
 function enqueueVault(task) {
@@ -125,75 +73,61 @@ function enqueueVault(task) {
   return result;
 }
 
+async function setBadge(tabId, { color, text, title }) {
+  if (tabId === undefined) return;
+  await Promise.all([
+    chrome.action.setBadgeBackgroundColor({ tabId, color }),
+    chrome.action.setBadgeText({ tabId, text }),
+    chrome.action.setTitle({ tabId, title })
+  ]);
+}
+
 async function sanitizeRequest(message, sender) {
   await storageAccessReady;
   const page = senderPage(sender);
   if (!page) throw new Error("Privacy Shield rejected a request from an unsupported page.");
-  let target;
-  try {
-    target = new URL(message.url, page.href);
-  } catch {
-    throw new Error("Privacy Shield rejected an invalid target URL.");
-  }
-  if (target.protocol !== "https:" || providerFamily(target.hostname) !== providerFamily(page.hostname)) {
-    throw new Error("Privacy Shield rejected a cross-origin or unsupported target URL.");
-  }
-  if (String(message.method).toUpperCase() !== "POST") {
-    throw new Error("Privacy Shield rejected a non-POST sanitization request.");
-  }
   const current = await settings();
-  if (!current.enabled) return { ok: true, body: message.body, aliases: [], inspected: 0, disabled: true };
-  if (typeof message.body !== "string" || new TextEncoder().encode(message.body).length > MAX_BODY_BYTES) {
-    if (current.failClosed) throw new Error("Privacy Shield blocked an unreadable or oversized chat request.");
-    return { ok: true, body: message.body, aliases: [], inspected: 0, warning: "uninspected" };
-  }
+  const areaName = areaNameFor(current.retention);
 
   return enqueueVault(async () => {
-    const area = storageFor(current.retention);
-    const vault = await readVault(area);
-    const scope = conversationId(message.url, message.body, sender.tab?.id);
-    const temporaryScope = `${target.hostname}:tab:${sender.tab?.id ?? "unknown"}`;
-    let vaultChanged = false;
-    if (scope !== temporaryScope) {
-      const stableValues = new Set(
-        vault.mappings.filter((mapping) => mapping.scope === scope).map((mapping) => mapping.normalized)
-      );
-      vault.mappings = vault.mappings.filter((mapping) => {
-        if (mapping.scope !== temporaryScope) return true;
-        vaultChanged = true;
-        if (stableValues.has(mapping.normalized)) return false;
-        mapping.scope = scope;
-        stableValues.add(mapping.normalized);
-        return true;
+    const vault = await getVault(areaName, current.maxVaultEntries);
+    let result;
+    try {
+      result = await sanitizePayload({
+        url: message.url,
+        pageUrl: page.href,
+        method: message.method,
+        body: message.body,
+        contentType: message.contentType || "",
+        bodyKind: message.bodyKind || "json",
+        uploadRequest: Boolean(message.uploadRequest),
+        tabId: sender.tab?.id,
+        settings: current,
+        vault
       });
+    } catch (error) {
+      if (error?.code === "UPLOAD_BLOCKED") {
+        await setBadge(sender.tab?.id, {
+          color: "#B83D36",
+          text: "!",
+          title: "Privacy Shield blocked an unscanned file upload (fail-closed)"
+        });
+      }
+      throw error;
     }
-    const aliasFor = async (label, value) => {
-      const normalized = normalizeValue(value);
-      const existing = vault.mappings.find((mapping) => mapping.scope === scope && mapping.normalized === normalized);
-      if (existing) return existing.placeholder;
-      const created = {
-        scope,
-        label,
-        normalized,
-        value,
-        placeholder: placeholder(label),
-        createdAt: Date.now()
-      };
-      vault.mappings.push(created);
-      vaultChanged = true;
-      return created.placeholder;
-    };
-    const result = await anonymizeJsonBody(message.body, aliasFor, current);
-    if (!result.ok) {
-      if (current.failClosed) throw new Error(`Privacy Shield blocked the request. ${result.reason}`);
-      return { ok: true, body: message.body, aliases: [], inspected: 0, warning: result.reason };
-    }
-    if (vaultChanged) await writeVault(area, vault);
-    if (sender.tab?.id !== undefined) {
-      await chrome.action.setBadgeBackgroundColor({ tabId: sender.tab.id, color: "#167A68" });
-      await chrome.action.setBadgeText({ tabId: sender.tab.id, text: result.aliases.length ? String(result.aliases.length) : "✓" });
-      await chrome.action.setTitle({
-        tabId: sender.tab.id,
+
+    if (result.vaultChanged) await saveVault(areaName, vault);
+
+    if (result.warning === "upload_not_scanned") {
+      await setBadge(sender.tab?.id, {
+        color: "#C97A16",
+        text: "!",
+        title: "Privacy Shield: File upload was not scanned"
+      });
+    } else if (!result.disabled) {
+      await setBadge(sender.tab?.id, {
+        color: "#167A68",
+        text: result.aliases.length ? String(result.aliases.length) : "✓",
         title: result.aliases.length
           ? `Privacy Shield replaced ${result.aliases.length} sensitive value${result.aliases.length === 1 ? "" : "s"}`
           : "Privacy Shield inspected the last chat request"
@@ -203,52 +137,108 @@ async function sanitizeRequest(message, sender) {
   });
 }
 
-async function allMappings() {
-  await storageAccessReady;
-  const [sessionVault, localVault] = await Promise.all([
-    readVault(chrome.storage.session),
-    readVault(chrome.storage.local)
-  ]);
-  return [...sessionVault.mappings, ...localVault.mappings];
-}
-
 async function resolveTokens(tokens) {
   if (!Array.isArray(tokens) || tokens.length > MAX_TOKENS_PER_LOOKUP) {
     throw new Error("Privacy Shield rejected an oversized token lookup.");
   }
-  const wanted = new Set(tokens.filter((token) => typeof token === "string" && TOKEN_PATTERN.test(token)));
-  if (!wanted.size) return {};
+  await storageAccessReady;
+  const current = await settings();
   // Read behind the vault write queue so a restore never observes mappings from a
-  // sanitize whose storage write has not yet committed (otherwise the response
-  // renders raw tokens because the alias is not found yet).
-  const mappings = await enqueueVault(() => allMappings());
-  return Object.fromEntries(
-    mappings
-      .filter((mapping) => wanted.has(mapping.placeholder))
-      .map((mapping) => [mapping.placeholder, mapping.value])
-  );
+  // sanitize whose storage write has not yet committed.
+  return enqueueVault(async () => {
+    const [sessionVault, localVault] = await Promise.all([
+      getVault("session", current.maxVaultEntries),
+      getVault("local", current.maxVaultEntries)
+    ]);
+    const sessionRes = sessionVault.resolveTokens(tokens);
+    const localRes = localVault.resolveTokens(tokens);
+    const writes = [];
+    if (sessionRes.touched) writes.push(saveVault("session", sessionVault));
+    if (localRes.touched) writes.push(saveVault("local", localVault));
+    if (writes.length) await Promise.all(writes);
+    return { ...localRes.replacements, ...sessionRes.replacements };
+  });
 }
 
 async function status() {
   await storageAccessReady;
   const current = await settings();
-  const mappings = await allMappings();
-  return { settings: current, mappings: mappings.length };
+  return enqueueVault(async () => {
+    const [sessionVault, localVault] = await Promise.all([
+      getVault("session", current.maxVaultEntries),
+      getVault("local", current.maxVaultEntries)
+    ]);
+    const sessionStats = sessionVault.stats();
+    const localStats = localVault.stats();
+    const mergedScopes = new Map();
+    for (const item of [...sessionStats.scopes, ...localStats.scopes]) {
+      const prev = mergedScopes.get(item.scope);
+      if (prev) {
+        prev.count += item.count;
+        prev.lastUsedAt = Math.max(prev.lastUsedAt, item.lastUsedAt);
+      } else {
+        mergedScopes.set(item.scope, { ...item });
+      }
+    }
+    const scopes = [...mergedScopes.values()].sort(
+      (left, right) => right.lastUsedAt - left.lastUsedAt || left.scope.localeCompare(right.scope)
+    );
+    const total = sessionStats.total + localStats.total;
+    return {
+      settings: current,
+      mappings: total,
+      vault: {
+        total,
+        maxEntries: current.maxVaultEntries,
+        sessionCount: sessionStats.total,
+        localCount: localStats.total,
+        scopes
+      }
+    };
+  });
 }
 
 async function saveSettings(next) {
   await storageAccessReady;
   const current = completeSettings(next);
   await chrome.storage.local.set({ [SETTINGS_KEY]: current });
+  await enqueueVault(async () => {
+    for (const areaName of ["session", "local"]) {
+      const cached = vaultCache.get(areaName);
+      if (cached) {
+        cached.maxEntries = current.maxVaultEntries;
+        if (cached.enforceCapacity() > 0) await saveVault(areaName, cached);
+      }
+    }
+  });
   return current;
 }
 
-async function clearMappings() {
+async function clearMappings(scope) {
   await storageAccessReady;
-  await Promise.all([
-    chrome.storage.session.remove(VAULT_KEY),
-    chrome.storage.local.remove(VAULT_KEY)
-  ]);
+  return enqueueVault(async () => {
+    const current = await settings();
+    if (typeof scope === "string" && scope.trim()) {
+      const [sessionVault, localVault] = await Promise.all([
+        getVault("session", current.maxVaultEntries),
+        getVault("local", current.maxVaultEntries)
+      ]);
+      const removedSession = sessionVault.clearScope(scope);
+      const removedLocal = localVault.clearScope(scope);
+      const writes = [];
+      if (removedSession > 0) writes.push(saveVault("session", sessionVault));
+      if (removedLocal > 0) writes.push(saveVault("local", localVault));
+      if (writes.length) await Promise.all(writes);
+      return { removed: removedSession + removedLocal, scope };
+    }
+    vaultCache.set("session", new IndexedVault([], { maxEntries: current.maxVaultEntries }));
+    vaultCache.set("local", new IndexedVault([], { maxEntries: current.maxVaultEntries }));
+    await Promise.all([
+      chrome.storage.session.remove(VAULT_KEY),
+      chrome.storage.local.remove(VAULT_KEY)
+    ]);
+    return { clearedAll: true };
+  });
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -272,15 +262,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { settings: await saveSettings(message.settings || {}) };
       case "CLEAR_MAPPINGS":
         assertExtensionPage(sender);
-        await clearMappings();
-        return { ok: true };
+        return clearMappings(message.scope);
       default:
         throw new Error("Unknown Privacy Shield message.");
     }
   };
   run().then(
     (value) => sendResponse({ ok: true, ...value }),
-    (error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) })
+    (error) => sendResponse({
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      code: error?.code
+    })
   );
   return true;
 });

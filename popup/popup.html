@@ -22,11 +22,13 @@
         </label>
       </header>
 
+      <p class="providers">Supported: ChatGPT · Claude · Gemini · Le Chat</p>
+
       <section class="card">
         <div class="row">
           <div>
             <label for="retention">Cleartext mappings</label>
-            <small>Needed to restore aliases in the page</small>
+            <small>Needed to restore aliases in the page (LRU bounded)</small>
           </div>
           <select id="retention">
             <option value="session">Until Chrome closes</option>
@@ -36,7 +38,7 @@
         <label class="check-row">
           <span>
             <strong>Fail closed</strong>
-            <small>Block a chat request if it cannot be inspected</small>
+            <small>Block chat requests &amp; file uploads that cannot be inspected</small>
           </span>
           <input id="failClosed" type="checkbox">
         </label>
@@ -44,7 +46,7 @@
 
       <aside class="scope-note">
         <strong>Typed text only</strong>
-        <span>Attachments, images, voice, connectors, and browser tools are not anonymized.</span>
+        <span>File uploads, images, voice, and connectors are not scanned (blocked when Fail closed is on, flagged when off).</span>
       </aside>
 
       <section class="card">
@@ -58,9 +60,17 @@
         <textarea id="customTerms" rows="4" placeholder="Project Nightingale&#10;Example Client"></textarea>
       </section>
 
+      <section id="vaultCard" class="card" hidden>
+        <div class="vault-header">
+          <h2>Active scopes</h2>
+          <small id="vaultStats"></small>
+        </div>
+        <ul id="scopes" class="scope-list"></ul>
+      </section>
+
       <div id="notice" role="status"></div>
       <footer>
-        <button id="clear" class="secondary" type="button">Clear mappings</button>
+        <button id="clear" class="secondary" type="button">Clear all mappings</button>
         <button id="save" type="button">Save</button>
       </footer>
     </main>

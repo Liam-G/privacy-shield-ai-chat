@@ -32,6 +32,15 @@
   width: 7px;
 }
 
+#privacy-shield-indicator.privacy-shield-warning {
+  border-color: rgba(245, 184, 73, 0.52);
+}
+
+#privacy-shield-indicator.privacy-shield-warning .privacy-shield-dot {
+  background: #f5b849;
+  box-shadow: 0 0 0 3px rgba(245, 184, 73, 0.16);
+}
+
 #privacy-shield-indicator.privacy-shield-danger {
   border-color: rgba(255, 119, 112, 0.44);
 }

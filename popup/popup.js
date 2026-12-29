@@ -6,7 +6,7 @@ const categoryLabels = {
   addresses: "Addresses",
   network: "IP & usernames",
   credentials: "Keys & passwords",
-  companies: "Companies"
+  companies: "Companies & UID"
 };
 
 const elements = {
@@ -16,6 +16,9 @@ const elements = {
   customTerms: document.querySelector("#customTerms"),
   categories: document.querySelector("#categories"),
   summary: document.querySelector("#summary"),
+  vaultCard: document.querySelector("#vaultCard"),
+  vaultStats: document.querySelector("#vaultStats"),
+  scopes: document.querySelector("#scopes"),
   notice: document.querySelector("#notice"),
   save: document.querySelector("#save"),
   clear: document.querySelector("#clear")
@@ -33,7 +36,53 @@ function notice(text, error = false) {
   elements.notice.classList.toggle("error", error);
 }
 
-function render(settings, mappings) {
+function formatScopeLabel(scope) {
+  const [host, ...rest] = String(scope).split(":");
+  const suffix = rest.join(":");
+  if (!suffix) return host;
+  if (suffix.startsWith("tab:")) return `${host} · tab ${suffix.slice(4)}`;
+  const shortId = suffix.length > 14 ? `${suffix.slice(0, 12)}…` : suffix;
+  return `${host} · ${shortId}`;
+}
+
+function renderScopes(vault) {
+  const scopes = Array.isArray(vault?.scopes) ? vault.scopes : [];
+  elements.scopes.replaceChildren();
+  if (!scopes.length) {
+    elements.vaultCard.hidden = true;
+    return;
+  }
+  elements.vaultCard.hidden = false;
+  elements.vaultStats.textContent = `${vault.total} / ${vault.maxEntries}`;
+  for (const item of scopes.slice(0, 12)) {
+    const li = document.createElement("li");
+    li.className = "scope-item";
+
+    const meta = document.createElement("span");
+    meta.className = "scope-meta";
+    meta.title = item.scope;
+    meta.textContent = `${formatScopeLabel(item.scope)} (${item.count})`;
+
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "scope-clear";
+    clearBtn.textContent = "Clear";
+    clearBtn.addEventListener("click", async () => {
+      try {
+        await message({ type: "CLEAR_MAPPINGS", scope: item.scope });
+        notice(`Cleared mappings for ${formatScopeLabel(item.scope)}.`);
+        await load();
+      } catch (error) {
+        notice(error.message, true);
+      }
+    });
+
+    li.append(meta, clearBtn);
+    elements.scopes.appendChild(li);
+  }
+}
+
+function render(settings, mappings, vault) {
   elements.enabled.checked = settings.enabled;
   elements.failClosed.checked = settings.failClosed;
   elements.retention.value = settings.retention;
@@ -48,15 +97,17 @@ function render(settings, mappings) {
     item.append(checkbox, document.createTextNode(label));
     elements.categories.appendChild(item);
   }
+  const maxEntries = vault?.maxEntries ?? settings.maxVaultEntries ?? 2000;
   elements.summary.textContent = settings.enabled
-    ? `Active · ${mappings} local mapping${mappings === 1 ? "" : "s"}`
+    ? `Active · ${mappings} / ${maxEntries} mapping${mappings === 1 ? "" : "s"}`
     : "Protection is paused";
+  renderScopes(vault);
 }
 
 async function load() {
   try {
     const response = await message({ type: "GET_STATUS" });
-    render(response.settings, response.mappings);
+    render(response.settings, response.mappings, response.vault);
   } catch (error) {
     notice(error.message, true);
   }

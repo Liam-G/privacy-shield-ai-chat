@@ -11,7 +11,9 @@ body { margin: 0; min-width: 370px; }
 
 main { padding: 18px; }
 
-header { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 11px; margin-bottom: 16px; }
+header { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 11px; margin-bottom: 10px; }
+
+.providers { font-size: 10.5px; color: #58706a; margin: 0 0 12px; letter-spacing: .01em; }
 
 .mark { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: #167a68; box-shadow: 0 8px 18px rgba(22, 122, 104, .2); }
 .mark svg { width: 25px; fill: #dffbf3; }
@@ -38,6 +40,14 @@ select:focus, textarea:focus, button:focus-visible, input:focus-visible + span {
 .category-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .category-grid label { display: flex; align-items: center; gap: 7px; font-weight: 500; }
 input[type="checkbox"] { accent-color: #167a68; }
+
+.vault-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.vault-header h2 { margin: 0; }
+.scope-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 120px; overflow-y: auto; }
+.scope-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; padding: 5px 7px; background: #f6faf8; border: 1px solid #e4efeb; border-radius: 7px; }
+.scope-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #2b4741; }
+.scope-clear { flex: 0 0 auto; background: transparent; color: #526963; border: 1px solid #cad9d5; border-radius: 6px; font-size: 10px; font-weight: 600; padding: 3px 8px; }
+.scope-clear:hover { background: #e7efec; }
 
 .switch input { position: absolute; opacity: 0; }
 .switch span { display: block; width: 38px; height: 22px; border-radius: 999px; background: #b8c8c4; position: relative; transition: background .15s; }

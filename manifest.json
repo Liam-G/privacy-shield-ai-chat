@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Privacy Shield for AI Chat",
-  "version": "0.2.0",
-  "description": "Anonymize sensitive text before it is sent to ChatGPT or Claude and restore it locally in the page.",
+  "version": "0.3.0",
+  "description": "Anonymize sensitive text before it is sent to ChatGPT, Claude, Gemini, or Le Chat and restore it locally in the page.",
   "minimum_chrome_version": "102",
   "permissions": [
     "storage"
@@ -35,7 +35,9 @@
       "matches": [
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
-        "https://claude.ai/*"
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://chat.mistral.ai/*"
       ],
       "js": [
         "src/page-bridge.js"
@@ -47,7 +49,9 @@
       "matches": [
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
-        "https://claude.ai/*"
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://chat.mistral.ai/*"
       ],
       "js": [
         "src/content.js"
