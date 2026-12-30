@@ -251,14 +251,38 @@ function validIpv6(value) {
   }
 }
 
-const TYPE_NAMES = /^(?:Any|Array|Bool|Boolean|Date|Double|False|Float|Int|Integer|List|Long|Map|None|Null|Number|Object|Optional|Str|String|Text|True|Undefined|Unknown|Varchar)\b/;
-const CODE_REFERENCE = /^(?:process\.env|import\.meta|os\.(?:environ|getenv)|env\.|secrets\.|\$|<|\{|%)/;
+// Placeholders are recognised only as a whole: a real password may start with
+// the same characters.
+const TYPE_NAMES = /^(?:any|array|bool|boolean|date|double|false|float|int|integer|list|long|map|none|null|number|object|optional|str|string|text|true|undefined|unknown|varchar)$/i;
+const CODE_REFERENCE = /^(?:(?:process\.env|import\.meta\.env)[.[][\w"'\]]*|(?:env|secrets)\.[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|os\.(?:environ|getenv)[.([][\w"'\])]*|\$[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|\$?\{\{?[A-Za-z][\w.:-]*\}\}?|<[A-Za-z][A-Za-z_-]*>|%[A-Z][A-Z0-9_]*%)[;)]*$/;
 const CODE_ANNOTATIONS = /^@(?:abstract|autowired|author|bean|charset|classmethod|component|container|controller|dataclass|deprecated|entity|extend|font-face|import|include|injectable|input|keyframes|layer|media|mixin|module|output|override|page|param|private|property|public|return|returns|see|service|since|staticmethod|supports|tailwind|test|throws|todo|type|use)$/i;
-const NOT_A_STREET = /\s(?:a|an|by|from|in|my|on|our|per|sent|single|that|the|their|this|to|your)\s/i;
+// Words that end the sentence before an address rather than belong to a street.
+const BEFORE_STREET = /\s(?:a|an|at|by|from|in|my|on|our|per|sent|single|that|the|their|this|to|your)(?=\s)/gi;
+const NOT_A_STREET = /\b(?:(?:[ap]m|backup|disk|external|flash|gb|google|hard|internal|mb|network|shared|ssd|tb|test|thumb|usb)\s+(?:drive|dr)|(?:all|another|any|best|better|different|each|easy|either|every|good|long|new|no|only|other|possible|right|same|some|which|wrong)\s+way)\b/i;
 
 function validIpv4(value) {
   const parts = value.split(".");
   return parts.length === 4 && parts.every((part) => Number(part) <= 255 && String(Number(part)) === part);
+}
+
+// "I live on Baker Street 12" holds an address, "10 is the only way" does not. A
+// number followed by a capitalised name is one even with such words inside.
+function addStreetMatches(spans, text, pattern, settings) {
+  if (!settings.categories.addresses) return;
+  const whole = new RegExp(`^(?:${pattern.source})$`, "u");
+  for (const match of text.matchAll(pattern)) {
+    let value = match[0];
+    let start = match.index;
+    const last = /^\d+[A-Za-z]?[,.]?\s+\p{Lu}/u.test(value) ? undefined : [...value.matchAll(BEFORE_STREET)].at(-1);
+    if (last) {
+      const cut = last.index + last[0].length;
+      const skipped = cut + value.slice(cut).search(/\S/);
+      start += skipped;
+      value = value.slice(skipped);
+      if (!whole.test(value)) continue;
+    }
+    if (!NOT_A_STREET.test(value)) spans.push({ start, end: start + value.length, label: "ADDRESS" });
+  }
 }
 
 // Overlapping matches become one span. Keeping only one of them would leave the
@@ -309,19 +333,21 @@ const S = "\\s{1,3}";
 const PARTICLES = `(?:(?:al|alla|alle|dei|del|della|delle|dello|degli|di|da|de|des|du|la|le|les|san|santa|sur|aux|au)${S}){0,3}`;
 const PROPER = `(?:\\p{Ll}{1,5}['’])?\\p{Lu}${W}`;
 const NAMED = `${PARTICLES}(?:\\d{1,2}${S})?${PROPER}(?:${S}${PARTICLES}${PROPER}){0,4}`;
-const ROMANCE_TYPES = "(?:[Vv]iale|[Pp]iazza|[Pp]iazzetta|[Cc]orso|[Vv]icolo|[Ss]trada|[Ss]alita|[Cc]ontrada|[Ll]ungolago|[Rr]ue|[Cc]hemin|[Aa]venue|[Bb]oulevard|[Qq]uai|[Rr]oute|[Ii]mpasse)";
+const either = (words) => words.flatMap((word) => [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()]).join("|");
+const ROMANCE_TYPES = `(?:${either(["viale", "piazza", "piazzetta", "corso", "vicolo", "strada", "salita", "contrada", "lungolago", "rue", "chemin", "avenue", "boulevard", "quai", "route", "impasse"])})`;
 // Lowercase "via" is also an English preposition: only take it after an Italian one.
-const VIA = `(?:Via|(?<=(?:^|[,;:]\\s{0,3}|\\n|\\b(?:in|di|da|presso|sede|indirizzo)\\s{1,3}))via)`;
+const VIA = `(?:Via|VIA|(?<=(?:^|[,;:]\\s{0,3}|\\n|\\b(?:in|di|da|presso|sede|indirizzo)\\s{1,3}))via)`;
 const HOUSE = "\\d{1,5}[A-Za-z]?";
-const STREET_TYPES = "(?:[Ss]treet|St\\.?|[Rr]oad|Rd\\.?|[Aa]venue|Ave\\.?|[Ll]ane|Ln\\.?|Drive|Dr\\.?|Way|[Ss]trasse|[Ss]traße|Weg|[Gg]asse|Boulevard|Blvd\\.?)";
-const ADDRESS_PATTERNS = [
+const STREET_TYPES = `(?:${either(["street", "st\\.?", "road", "rd\\.?", "avenue", "ave\\.?", "lane", "ln\\.?", "drive", "dr\\.?", "way", "strasse", "straße", "weg", "gasse", "boulevard", "blvd\\.?"])})`;
+const ROMANCE_PATTERNS = [
   `\\b(?:${VIA}|${ROMANCE_TYPES})${S}${NAMED},?${S}(?:n\\.?${S})?${HOUSE}\\b`,
-  `\\b\\d{1,5}(?:${S}(?:bis|ter)|[A-Za-z])?,?${S}${ROMANCE_TYPES}${S}${NAMED}`,
+  `\\b\\d{1,5}(?:${S}(?:bis|ter)|[A-Za-z])?,?${S}${ROMANCE_TYPES}${S}${NAMED}`
+].map((source) => new RegExp(source, "gu"));
+const STREET_PATTERNS = [
   `\\b${HOUSE}[,.]?${S}\\p{L}${W}(?:${S}\\p{L}${W}){0,4}${S}${STREET_TYPES}(?![\\p{L}])`,
   `\\b(?:\\p{Lu}${W}(?:${S}\\p{L}${W}){0,4}|\\p{L}${W})${S}${STREET_TYPES}${S}${HOUSE}\\b`
 ].map((source) => new RegExp(source, "gu"));
 
-const either = (words) => words.flatMap((word) => [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()]).join("|");
 const NAME_LABELS = either([
   "name", "full name", "first name", "last name", "surname", "client", "customer", "patient", "employee",
   "vorname", "nachname", "mandant", "mandantin", "klient", "klientin", "patientin", "kunde", "kundin",
@@ -331,6 +357,19 @@ const NAME_TITLES = "Mr\\.?|Mrs\\.?|Ms\\.?|Miss|Dr\\.?|Prof\\.?|Herr|Frau|Mme|M\
 const FULL_NAME = `\\p{Lu}[\\p{L}'’-]{1,60}(?:${S}\\p{Lu}[\\p{L}'’-]{1,60}){0,3}`;
 const TITLED_NAME = new RegExp(`(?<![\\p{L}\\p{N}])(?:${NAME_TITLES})${S}(${FULL_NAME})`, "dgu");
 const LABELED_NAME = new RegExp(`(?<![\\p{L}\\p{N}])(?:${NAME_LABELS})\\s{0,3}:\\s{0,5}(${FULL_NAME})`, "dgu");
+// Written in lowercase, a value is a name when it is two or three words that fill
+// the field, or one word after a label that only people have.
+const PERSONAL_LABELS = either([
+  "full name", "first name", "last name", "surname", "patient", "vorname", "nachname", "patientin",
+  "nome", "cognome", "nome e cognome", "paziente", "prénom"
+]);
+const LOWER_WORD = "\\p{Ll}[\\p{L}'’-]{1,60}";
+const FIELD_END = "(?=[ \\t]{0,5}(?:[,;.)\\]\"'\\d\\r\\n]|$)|[ \\t](?:and|et|und|or|is|was|has)[ \\t])";
+const LOWERCASE_NAMES = [
+  `(?<![\\p{L}\\p{N}])(?:${NAME_LABELS})[ \\t]{0,3}:[ \\t]{0,5}(${LOWER_WORD}(?:[ \\t]${LOWER_WORD}){1,2})${FIELD_END}`,
+  `(?<![\\p{L}\\p{N}])(?:${PERSONAL_LABELS})[ \\t]{0,3}:[ \\t]{0,5}(${LOWER_WORD})${FIELD_END}`
+].map((source) => new RegExp(source, "dgu"));
+const NOT_A_NAME = /(?:^|\s)(?:and|are|for|is|not|of|or|the|to|with|your)(?:\s|$)/;
 const COMPANY = new RegExp(
   `(?<![\\p{L}\\p{N}])\\p{Lu}[\\p{L}&'’.-]{0,60}(?:${S}\\p{Lu}[\\p{L}&'’.-]{0,60}){0,5}${S}(?:AG|GmbH|Sàrl|SA|SNC|Sagl|Ltd\\.?|LLC|Inc\\.?|Corp\\.?|PLC)(?![\\p{L}\\p{N}])`,
   "gu"
@@ -343,15 +382,14 @@ export function detectSensitiveSpans(text, rawSettings = DEFAULT_SETTINGS) {
   if (!text) return [];
   const reserved = rangesOf(text, ALIAS);
   const spans = [];
-  const numeric = [];
 
-  // Rules that only look at digits would otherwise hit message and conversation IDs.
-  addMatches(numeric, text, /\+\d[\d ().-]{6,24}\d|(?<![\d.,])00\d[\d ().-]{6,24}\d|\b0\d{1,3}[\s.-]\d{2,4}[\s.-]\d{2,4}(?:[\s.-]\d{2,4})?\b/g, "PHONE", "contact", settings, 0, validPhone);
-  addCardMatches(numeric, text, settings);
-  addMatches(numeric, text, /\b756(?:[.\s-]?\d){10}\b/g, "NATIONAL_ID", "identity", settings, 0, validAhv);
-  addMatches(numeric, text, /(?<!\d)[1-9](?:[\s/-]?\d){10}(?!\d)/g, "NATIONAL_ID", "identity", settings, 0, validGermanSteuerId);
-  const uuids = numeric.length ? rangesOf(text, UUID) : [];
-  spans.push(...(uuids.length ? numeric.filter((span) => !overlapping(span, uuids).length) : numeric));
+  // Rules that only look at digits would otherwise hit message and conversation
+  // IDs, or run into one that follows the number.
+  const outsideUuids = text.replace(UUID, (id) => "\u0001".repeat(id.length));
+  addMatches(spans, outsideUuids, /\+\d[\d ().-]{6,24}\d|(?<![\d.,])00\d[\d ().-]{6,24}\d|\b0\d{1,3}[\s.-]\d{2,4}[\s.-]\d{2,4}(?:[\s.-]\d{2,4})?\b/g, "PHONE", "contact", settings, 0, validPhone);
+  addCardMatches(spans, outsideUuids, settings);
+  addMatches(spans, outsideUuids, /\b756(?:[.\s-]?\d){10}\b/g, "NATIONAL_ID", "identity", settings, 0, validAhv);
+  addMatches(spans, outsideUuids, /(?<!\d)[1-9](?:[\s/-]?\d){10}(?!\d)/g, "NATIONAL_ID", "identity", settings, 0, validGermanSteuerId);
 
   const urlPasswords = [];
   addMatches(urlPasswords, text, /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,64}:([^\s@/]{3,128})@/dgi, "SECRET", "credentials", settings, 1);
@@ -374,11 +412,13 @@ export function detectSensitiveSpans(text, rawSettings = DEFAULT_SETTINGS) {
   addMatches(spans, text, /(?:^|\s)(@[A-Za-z0-9_][A-Za-z0-9_.-]{2,31})\b(?![\w.-]*\/)/dg, "USERNAME", "network", settings, 1, (value) => !CODE_ANNOTATIONS.test(value));
   addMatches(spans, text, TITLED_NAME, "PERSON", "names", settings, 1);
   addMatches(spans, text, LABELED_NAME, "PERSON", "names", settings, 1, (value) => !TYPE_NAMES.test(value));
+  for (const pattern of LOWERCASE_NAMES) {
+    addMatches(spans, text, pattern, "PERSON", "names", settings, 1, (value) => !TYPE_NAMES.test(value) && !NOT_A_NAME.test(value));
+  }
   addMatches(spans, text, COMPANY, "COMPANY", "companies", settings);
   addMatches(spans, text, /\b[\p{L}'’.-]{2,60}(?:strasse|straße|weg|gasse)\s{1,3}\d{1,5}[A-Za-z]?\b/giu, "ADDRESS", "addresses", settings);
-  for (const pattern of ADDRESS_PATTERNS) {
-    addMatches(spans, text, pattern, "ADDRESS", "addresses", settings, 0, (value) => !NOT_A_STREET.test(value));
-  }
+  for (const pattern of ROMANCE_PATTERNS) addMatches(spans, text, pattern, "ADDRESS", "addresses", settings);
+  for (const pattern of STREET_PATTERNS) addStreetMatches(spans, text, pattern, settings);
 
   for (const term of settings.customTerms) {
     const trimmed = typeof term === "string" ? term.trim() : "";

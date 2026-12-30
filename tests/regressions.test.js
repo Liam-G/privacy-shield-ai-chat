@@ -194,3 +194,49 @@ test("a long list of different values is replaced completely and quickly", async
   assert.doesNotMatch(result.text, /user|example/);
   assert.ok(elapsed < 2000, `took ${elapsed.toFixed(0)} ms`);
 });
+
+test("placeholders are left alone but passwords that look like one are not", () => {
+  for (const reference of [
+    "password=$DB_PASSWORD", "password: ${{ secrets.DB }}", "password: {{db_password}}", "password: <your-password>",
+    'password = os.environ["X_SECRET"]', "secret: process.env.JWT_SECRET;", "password=%DB_PASS%", "secret: env.JWT_SECRET"
+  ]) assert.deepEqual(found(reference), [], reference);
+  for (const secret of ["$ecretPass99", "$UMMER2024", "<Tr0ub4dor&3", "%Zk82hdkQ", "{x9Kq2mPz", "env.Kq82hdkq", "secrets.Zk82", "{{Winter2024"]) {
+    assert.deepEqual(found(`password: ${secret}`), [`SECRET:${secret}`]);
+  }
+});
+
+test("a phone number next to a UUID is still replaced", () => {
+  const id = "550e8400-e29b-41d4-a716-446655440000";
+  assert.deepEqual(found(`tel +41 79 123 45 67 ${id}`), ["PHONE:+41 79 123 45 67"]);
+  assert.deepEqual(found(`${id} 091 234 56 78`), ["PHONE:091 234 56 78"]);
+  assert.deepEqual(found(id), []);
+});
+
+test("words before an address do not hide it", () => {
+  assert.deepEqual(found("I live on Baker Street 12"), ["ADDRESS:Baker Street 12"]);
+  assert.deepEqual(found("He moved to Baker Street 12 yesterday"), ["ADDRESS:Baker Street 12"]);
+  assert.deepEqual(found("12 Walton on the Hill Road"), ["ADDRESS:12 Walton on the Hill Road"]);
+  for (const text of ["10 is the only way to do it", "a 500 GB hard drive", "at 10 am Dr Smith"]) {
+    assert.ok(!found(text).some((item) => item.startsWith("ADDRESS")), text);
+  }
+});
+
+test("addresses are found in every letter case", () => {
+  for (const address of ["221B Baker Street", "Baker Street 12", "12 Oak Drive", "12 High Way", "Bahnhofstrasse 12", "45 Park Ave", "Lange Gasse 4"]) {
+    for (const value of [address, address.toLowerCase(), address.toUpperCase()]) assert.deepEqual(found(value), [`ADDRESS:${value}`]);
+  }
+  assert.deepEqual(found("VIA NASSA 5"), ["ADDRESS:VIA NASSA 5"]);
+  assert.deepEqual(found("PIAZZA GRANDE 3"), ["ADDRESS:PIAZZA GRANDE 3"]);
+});
+
+test("labelled names are found in lowercase and when they start with a type name", () => {
+  for (const [label, name] of [
+    ["name", "Long John"], ["name", "True Smith"], ["client", "Date Masamune"], ["name", "mario rossi"], ["nome", "mario rossi"], ["surname", "rossi"]
+  ]) {
+    assert.deepEqual(found(`${label}: ${name}`), [`PERSON:${name}`]);
+    assert.deepEqual(found(`(${label}: ${name})`), [`PERSON:${name}`]);
+  }
+  for (const text of ["name: String", "name: string;", "surname: string;", "nome: varchar", "name: build", "{ client: axios instance }", "name: name of the file"]) {
+    assert.deepEqual(found(text), [], text);
+  }
+});
