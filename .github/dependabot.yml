@@ -8,3 +8,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # The end-to-end test loads the browser builds that React 19 no longer ships.
+    ignore:
+      - dependency-name: react
+        update-types: [version-update:semver-major]
+      - dependency-name: react-dom
+        update-types: [version-update:semver-major]

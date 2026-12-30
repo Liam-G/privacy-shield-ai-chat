@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Privacy Shield for AI Chat",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Anonymize sensitive text before it is sent to ChatGPT, Claude, Gemini, or Le Chat and restore it locally in the page.",
   "minimum_chrome_version": "102",
   "permissions": [

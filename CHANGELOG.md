@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.2] - 2026-12-30
+
+Values that 0.3.0 replaced and 0.3.1 let through. Update from 0.3.1.
+
+- Passwords starting with `$`, `<`, `{`, `%`, `env.`, or `secrets.` were taken for placeholders. Only a complete placeholder, such as `$DB_PASSWORD` or `${{ secrets.DB }}`, is left alone now.
+- A phone number directly before a UUID was skipped.
+- An address after words like "I live on" was skipped, and so were many addresses written entirely in lowercase or uppercase.
+- Names after a label such as `name:` were skipped when written in lowercase or when the first name is also a type name (`Long John`). Lowercase names now work after Italian, French, and German labels too.
+
 ## [0.3.1] - 2026-12-30
 
 Fixes for 0.3.0. Update before using it: the first three lost data or let it through.
