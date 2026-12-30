@@ -260,7 +260,7 @@ const CODE_ANNOTATIONS = /^@(?:abstract|autowired|author|bean|charset|classmetho
 const BEFORE_STREET = /\s(?:a|an|at|by|from|in|my|on|our|per|sent|single|that|the|their|this|to|your)(?=\s)/gi;
 const NOT_A_STREET = /\b(?:(?:backup|disk|external|flash|google|hard|internal|network|shared|ssd|test|thumb|usb)\s+(?:drive|dr)|(?:all|another|any|best|better|different|each|easy|either|every|good|long|new|no|only|other|possible|right|same|some|which|wrong)\s+way)\b/i;
 const CAPITALISED_STREET = /^(?:\d+[A-Za-z]?[,.]?\s+\p{Lu}.*\s\p{Lu}\S*|\p{Lu}.*\s\p{Lu}\S*\s+\d+[A-Za-z]?)$/u;
-const NUMBER_WITH_UNIT = /^\d+\s+(?:[ap]m|[gmt]b)\s/i;
+const NUMBER_WITH_UNIT = /^\d+\s+(?:[ap]m\s+dr\.?|[gmt]b\s+(?:\S+\s+){0,3}drive)$/i;
 
 function validIpv4(value) {
   const parts = value.split(".");
