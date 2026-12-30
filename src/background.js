@@ -5,7 +5,9 @@ import {
   VAULT_KEY,
   IndexedVault,
   completeSettings,
-  sanitizePayload
+  providerFamily,
+  sanitizePayload,
+  vaultOptionsFor
 } from "./vault.js";
 
 let vaultQueue = Promise.resolve();
@@ -45,7 +47,9 @@ function storageArea(name) {
   return name === "local" ? chrome.storage.local : chrome.storage.session;
 }
 
-async function getVault(areaName, maxEntries) {
+async function getVault(areaName, current) {
+  const options = vaultOptionsFor(areaName, current);
+  const { maxEntries } = options;
   const cached = vaultCache.get(areaName);
   if (cached) {
     if (maxEntries && cached.maxEntries !== maxEntries) {
@@ -57,7 +61,7 @@ async function getVault(areaName, maxEntries) {
   const area = storageArea(areaName);
   const stored = await area.get(VAULT_KEY);
   const raw = stored[VAULT_KEY];
-  const vault = new IndexedVault(raw?.mappings || [], { maxEntries });
+  const vault = new IndexedVault(raw?.mappings || [], options);
   vaultCache.set(areaName, vault);
   return vault;
 }
@@ -90,7 +94,7 @@ async function sanitizeRequest(message, sender) {
   const areaName = areaNameFor(current.retention);
 
   return enqueueVault(async () => {
-    const vault = await getVault(areaName, current.maxVaultEntries);
+    const vault = await getVault(areaName, current);
     let result;
     try {
       result = await sanitizePayload({
@@ -110,7 +114,7 @@ async function sanitizeRequest(message, sender) {
         await setBadge(sender.tab?.id, {
           color: "#B83D36",
           text: "!",
-          title: "Privacy Shield blocked an unscanned file upload (fail-closed)"
+          title: "Privacy Shield blocked a file upload it cannot scan"
         });
       }
       throw error;
@@ -137,7 +141,7 @@ async function sanitizeRequest(message, sender) {
   });
 }
 
-async function resolveTokens(tokens) {
+async function resolveTokens(tokens, family) {
   if (!Array.isArray(tokens) || tokens.length > MAX_TOKENS_PER_LOOKUP) {
     throw new Error("Privacy Shield rejected an oversized token lookup.");
   }
@@ -147,11 +151,11 @@ async function resolveTokens(tokens) {
   // sanitize whose storage write has not yet committed.
   return enqueueVault(async () => {
     const [sessionVault, localVault] = await Promise.all([
-      getVault("session", current.maxVaultEntries),
-      getVault("local", current.maxVaultEntries)
+      getVault("session", current),
+      getVault("local", current)
     ]);
-    const sessionRes = sessionVault.resolveTokens(tokens);
-    const localRes = localVault.resolveTokens(tokens);
+    const sessionRes = sessionVault.resolveTokens(tokens, undefined, family);
+    const localRes = localVault.resolveTokens(tokens, undefined, family);
     const writes = [];
     if (sessionRes.touched) writes.push(saveVault("session", sessionVault));
     if (localRes.touched) writes.push(saveVault("local", localVault));
@@ -165,8 +169,8 @@ async function status() {
   const current = await settings();
   return enqueueVault(async () => {
     const [sessionVault, localVault] = await Promise.all([
-      getVault("session", current.maxVaultEntries),
-      getVault("local", current.maxVaultEntries)
+      getVault("session", current),
+      getVault("local", current)
     ]);
     const sessionStats = sessionVault.stats();
     const localStats = localVault.stats();
@@ -220,8 +224,8 @@ async function clearMappings(scope) {
     const current = await settings();
     if (typeof scope === "string" && scope.trim()) {
       const [sessionVault, localVault] = await Promise.all([
-        getVault("session", current.maxVaultEntries),
-        getVault("local", current.maxVaultEntries)
+        getVault("session", current),
+        getVault("local", current)
       ]);
       const removedSession = sessionVault.clearScope(scope);
       const removedLocal = localVault.clearScope(scope);
@@ -231,8 +235,8 @@ async function clearMappings(scope) {
       if (writes.length) await Promise.all(writes);
       return { removed: removedSession + removedLocal, scope };
     }
-    vaultCache.set("session", new IndexedVault([], { maxEntries: current.maxVaultEntries }));
-    vaultCache.set("local", new IndexedVault([], { maxEntries: current.maxVaultEntries }));
+    vaultCache.set("session", new IndexedVault([], vaultOptionsFor("session", current)));
+    vaultCache.set("local", new IndexedVault([], vaultOptionsFor("local", current)));
     await Promise.all([
       chrome.storage.session.remove(VAULT_KEY),
       chrome.storage.local.remove(VAULT_KEY)
@@ -252,8 +256,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "SANITIZE_REQUEST":
         return sanitizeRequest(message.payload || {}, sender);
       case "RESOLVE_TOKENS":
-        if (!senderPage(sender)) throw new Error("Privacy Shield rejected an untrusted restore request.");
-        return { replacements: await resolveTokens(message.tokens || []) };
+        {
+          const page = senderPage(sender);
+          if (!page) throw new Error("Privacy Shield rejected an untrusted restore request.");
+          return { replacements: await resolveTokens(message.tokens || [], providerFamily(page.hostname)) };
+        }
       case "GET_STATUS":
         assertExtensionPage(sender);
         return status();

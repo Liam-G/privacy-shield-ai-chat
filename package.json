@@ -1,13 +1,14 @@
 {
   "name": "privacy-shield-ai-chat",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "check": "node scripts/check-extension.js",
     "package": "node scripts/package.js",
-    "verify": "npm test && npm run check"
+    "verify": "npm test && npm run check",
+    "test:e2e": "node --test --test-timeout=60000 tests/e2e/*.e2e.js"
   },
   "description": "Local-first Chrome extension that anonymizes sensitive text before it reaches ChatGPT, Claude, Gemini, or Le Chat and restores it in the page.",
   "license": "MIT",
@@ -22,5 +23,10 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
   }
 }

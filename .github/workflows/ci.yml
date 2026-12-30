@@ -33,3 +33,22 @@ jobs:
           name: privacy-shield-ai-chat-extension
           path: dist/*.zip
           if-no-files-found: error
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the test browser
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright-core install --with-deps chromium
+
+      - name: Run the extension in Chromium
+        run: npm run test:e2e

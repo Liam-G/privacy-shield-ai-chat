@@ -67,7 +67,7 @@
         showStatus(
           "File upload not scanned",
           "warning",
-          "Privacy Shield cannot scan file or binary uploads. Enable Fail closed in the popup to block unscanned uploads."
+          "Privacy Shield cannot scan files. Turn on Block file uploads in the popup to stop them."
         );
       } else if (response.warning) {
         showStatus("Unscanned", "warning", String(response.warning));

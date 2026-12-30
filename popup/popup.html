@@ -38,15 +38,22 @@
         <label class="check-row">
           <span>
             <strong>Fail closed</strong>
-            <small>Block chat requests &amp; file uploads that cannot be inspected</small>
+            <small>Block chat requests that cannot be inspected</small>
           </span>
           <input id="failClosed" type="checkbox">
+        </label>
+        <label class="check-row">
+          <span>
+            <strong>Block file uploads</strong>
+            <small>Files cannot be scanned. Off: they are sent, with a warning</small>
+          </span>
+          <input id="blockUploads" type="checkbox">
         </label>
       </section>
 
       <aside class="scope-note">
         <strong>Typed text only</strong>
-        <span>File uploads, images, voice, and connectors are not scanned (blocked when Fail closed is on, flagged when off).</span>
+        <span>File uploads, images, voice, and connectors are not scanned (files are blocked unless you turn off Block file uploads).</span>
       </aside>
 
       <section class="card">
