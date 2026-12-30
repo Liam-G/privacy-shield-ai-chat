@@ -258,7 +258,9 @@ const CODE_REFERENCE = /^(?:(?:process\.env|import\.meta\.env)[.[][\w"'\]]*|(?:e
 const CODE_ANNOTATIONS = /^@(?:abstract|autowired|author|bean|charset|classmethod|component|container|controller|dataclass|deprecated|entity|extend|font-face|import|include|injectable|input|keyframes|layer|media|mixin|module|output|override|page|param|private|property|public|return|returns|see|service|since|staticmethod|supports|tailwind|test|throws|todo|type|use)$/i;
 // Words that end the sentence before an address rather than belong to a street.
 const BEFORE_STREET = /\s(?:a|an|at|by|from|in|my|on|our|per|sent|single|that|the|their|this|to|your)(?=\s)/gi;
-const NOT_A_STREET = /\b(?:(?:[ap]m|backup|disk|external|flash|gb|google|hard|internal|mb|network|shared|ssd|tb|test|thumb|usb)\s+(?:drive|dr)|(?:all|another|any|best|better|different|each|easy|either|every|good|long|new|no|only|other|possible|right|same|some|which|wrong)\s+way)\b/i;
+const NOT_A_STREET = /\b(?:(?:backup|disk|external|flash|google|hard|internal|network|shared|ssd|test|thumb|usb)\s+(?:drive|dr)|(?:all|another|any|best|better|different|each|easy|either|every|good|long|new|no|only|other|possible|right|same|some|which|wrong)\s+way)\b/i;
+const CAPITALISED_STREET = /^(?:\d+[A-Za-z]?[,.]?\s+\p{Lu}.*\s\p{Lu}\S*|\p{Lu}.*\s\p{Lu}\S*\s+\d+[A-Za-z]?)$/u;
+const NUMBER_WITH_UNIT = /^\d+\s+(?:[ap]m|[gmt]b)\s/i;
 
 function validIpv4(value) {
   const parts = value.split(".");
@@ -281,7 +283,8 @@ function addStreetMatches(spans, text, pattern, settings) {
       value = value.slice(skipped);
       if (!whole.test(value)) continue;
     }
-    if (!NOT_A_STREET.test(value)) spans.push({ start, end: start + value.length, label: "ADDRESS" });
+    if (NUMBER_WITH_UNIT.test(value) || (NOT_A_STREET.test(value) && !CAPITALISED_STREET.test(value))) continue;
+    spans.push({ start, end: start + value.length, label: "ADDRESS" });
   }
 }
 

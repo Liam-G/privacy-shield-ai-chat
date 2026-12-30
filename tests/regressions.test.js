@@ -216,7 +216,8 @@ test("words before an address do not hide it", () => {
   assert.deepEqual(found("I live on Baker Street 12"), ["ADDRESS:Baker Street 12"]);
   assert.deepEqual(found("He moved to Baker Street 12 yesterday"), ["ADDRESS:Baker Street 12"]);
   assert.deepEqual(found("12 Walton on the Hill Road"), ["ADDRESS:12 Walton on the Hill Road"]);
-  for (const text of ["10 is the only way to do it", "a 500 GB hard drive", "at 10 am Dr Smith"]) {
+  for (const address of ["12 New Way", "5 Network Drive", "12 NEW WAY", "Long Way 7"]) assert.deepEqual(found(address), [`ADDRESS:${address}`]);
+  for (const text of ["10 is the only way to do it", "a 500 GB hard drive", "a 500 GB Hard Drive", "2 usb drive", "at 10 am Dr Smith"]) {
     assert.ok(!found(text).some((item) => item.startsWith("ADDRESS")), text);
   }
 });
