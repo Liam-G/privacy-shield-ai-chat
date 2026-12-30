@@ -1,6 +1,7 @@
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   failClosed: true,
+  blockUploads: true,
   retention: "session",
   customTerms: [],
   categories: {
@@ -54,18 +55,39 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// `capture` needs the `d` flag so the span is the captured group itself, not the
+// first place in the match where the same text happens to appear.
 function addMatches(spans, text, regex, label, category, settings, capture = 0, validator) {
   if (!settings.categories[category]) return;
-  regex.lastIndex = 0;
   for (const match of text.matchAll(regex)) {
     const value = match[capture];
-    if (!value || (validator && !validator(value))) continue;
-    const relative = capture === 0 ? 0 : match[0].indexOf(value);
-    spans.push({
-      start: match.index + relative,
-      end: match.index + relative + value.length,
-      label
-    });
+    if (!value || (validator && !validator(value, match))) continue;
+    const [start, end] = capture === 0 ? [match.index, match.index + value.length] : match.indices[capture];
+    spans.push({ start, end, label });
+  }
+}
+
+// A card number is often followed by its expiry date and CVV, so every run of
+// digits is searched for a valid number instead of being tested as a whole.
+function addCardMatches(spans, text, settings) {
+  if (!settings.categories.financial) return;
+  for (const match of text.matchAll(/\d(?:[ -]{0,3}\d){12,}/g)) {
+    const run = match[0];
+    const at = [];
+    for (let index = 0; index < run.length; index += 1) if (/\d/.test(run[index])) at.push(index);
+    for (let first = 0; first + 13 <= at.length; first += 1) {
+      if (first > 0 && at[first] === at[first - 1] + 1) continue;
+      for (let length = Math.min(19, at.length - first); length >= 13; length -= 1) {
+        const last = first + length - 1;
+        if (last + 1 < at.length && at[last + 1] === at[last] + 1) continue;
+        const start = match.index + at[first];
+        const end = match.index + at[last] + 1;
+        if (!validCard(text.slice(start, end)) || /\w/.test(text[start - 1] ?? "") || /\w/.test(text[end] ?? "")) continue;
+        spans.push({ start, end, label: "PAYMENT_CARD" });
+        first = last;
+        break;
+      }
+    }
   }
 }
 
@@ -201,17 +223,46 @@ export function validSwissUid(value) {
   return check === Number(number[8]);
 }
 
+// Issuer ranges and lengths of the card networks. Luhn alone accepts one in ten
+// numbers, including millisecond timestamps.
+const CARD_NETWORKS = /^(?:4\d{12}(?:\d{3}){0,2}|5[1-5]\d{14}|2(?:22[1-9]|2[3-9]\d|[3-6]\d{2}|7[01]\d|720)\d{12}|3[47]\d{13}|3(?:0[0-5]|[689]\d)\d{11,16}|35\d{14}|6\d{15,18}|5[06-9]\d{11,17})$/;
+
+export function validCard(value) {
+  return CARD_NETWORKS.test(digits(value)) && validLuhn(value);
+}
+
+const DATE_LIKE = /^(?:0?[1-9]|[12]\d|3[01])[\s.-](?:0?[1-9]|1[0-2])[\s.-](?:19|20)\d{2}$/;
+const TIME_RANGE_LIKE = /^(?:[01]\d|2[0-4])[.\s][0-5]\d[\s-]{1,3}(?:[01]\d|2[0-4])[.\s][0-5]\d$/;
+
 function validPhone(value) {
   const number = digits(value);
+  const trimmed = value.trim();
   if (number.length < 8 || number.length > 15) return false;
-  return value.trim().startsWith("+") || /[().\s-]/.test(value.trim().slice(2));
+  if (DATE_LIKE.test(trimmed) || TIME_RANGE_LIKE.test(trimmed)) return false;
+  return trimmed.startsWith("+") || /[().\s-]/.test(trimmed.slice(2));
 }
+
+function validIpv6(value) {
+  if ((value.match(/:/g) || []).length < 3 || !/\d/.test(value)) return false;
+  try {
+    return new URL(`http://[${value}]/`).hostname.length > 2;
+  } catch {
+    return false;
+  }
+}
+
+const TYPE_NAMES = /^(?:Any|Array|Bool|Boolean|Date|Double|False|Float|Int|Integer|List|Long|Map|None|Null|Number|Object|Optional|Str|String|Text|True|Undefined|Unknown|Varchar)\b/;
+const CODE_REFERENCE = /^(?:process\.env|import\.meta|os\.(?:environ|getenv)|env\.|secrets\.|\$|<|\{|%)/;
+const CODE_ANNOTATIONS = /^@(?:abstract|autowired|author|bean|charset|classmethod|component|container|controller|dataclass|deprecated|entity|extend|font-face|import|include|injectable|input|keyframes|layer|media|mixin|module|output|override|page|param|private|property|public|return|returns|see|service|since|staticmethod|supports|tailwind|test|throws|todo|type|use)$/i;
+const NOT_A_STREET = /\s(?:a|an|by|from|in|my|on|our|per|sent|single|that|the|their|this|to|your)\s/i;
 
 function validIpv4(value) {
   const parts = value.split(".");
   return parts.length === 4 && parts.every((part) => Number(part) <= 255 && String(Number(part)) === part);
 }
 
+// Overlapping matches become one span. Keeping only one of them would leave the
+// rest of the other in cleartext.
 function mergeSpans(spans) {
   const sorted = spans
     .filter((span) => span.end > span.start)
@@ -219,47 +270,115 @@ function mergeSpans(spans) {
   const merged = [];
   for (const span of sorted) {
     const previous = merged.at(-1);
-    if (!previous || span.start >= previous.end) {
-      merged.push(span);
-    } else if (span.start === previous.start && span.end > previous.end) {
-      merged[merged.length - 1] = span;
-    }
+    if (!previous || span.start >= previous.end) merged.push({ ...span });
+    else if (span.end > previous.end) previous.end = span.end;
   }
   return merged;
 }
 
+function rangesOf(text, regex) {
+  return [...text.matchAll(regex)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+}
+
+// Both lists are sorted by start and internally disjoint, or nearly so.
+function overlapping(span, ranges) {
+  return ranges.filter((range) => span.start < range.end && span.end > range.start);
+}
+
+// Existing aliases must survive as they are, but what surrounds them must not
+// escape because of them.
+function outsideAliases(spans, text, reserved) {
+  if (!reserved.length) return spans;
+  return spans.flatMap((span) => {
+    const hits = overlapping(span, reserved);
+    if (!hits.length) return [span];
+    const pieces = [];
+    let start = span.start;
+    for (const hit of hits) {
+      pieces.push({ ...span, start, end: hit.start });
+      start = hit.end;
+    }
+    pieces.push({ ...span, start, end: span.end });
+    return pieces.filter((piece) => piece.end > piece.start
+      && (text.slice(piece.start, piece.end).match(/[\p{L}\p{N}]/gu) || []).length >= 3);
+  });
+}
+
+const W = "[\\p{L}'’.-]{0,60}";
+const S = "\\s{1,3}";
+const PARTICLES = `(?:(?:al|alla|alle|dei|del|della|delle|dello|degli|di|da|de|des|du|la|le|les|san|santa|sur|aux|au)${S}){0,3}`;
+const PROPER = `(?:\\p{Ll}{1,5}['’])?\\p{Lu}${W}`;
+const NAMED = `${PARTICLES}(?:\\d{1,2}${S})?${PROPER}(?:${S}${PARTICLES}${PROPER}){0,4}`;
+const ROMANCE_TYPES = "(?:[Vv]iale|[Pp]iazza|[Pp]iazzetta|[Cc]orso|[Vv]icolo|[Ss]trada|[Ss]alita|[Cc]ontrada|[Ll]ungolago|[Rr]ue|[Cc]hemin|[Aa]venue|[Bb]oulevard|[Qq]uai|[Rr]oute|[Ii]mpasse)";
+// Lowercase "via" is also an English preposition: only take it after an Italian one.
+const VIA = `(?:Via|(?<=(?:^|[,;:]\\s{0,3}|\\n|\\b(?:in|di|da|presso|sede|indirizzo)\\s{1,3}))via)`;
+const HOUSE = "\\d{1,5}[A-Za-z]?";
+const STREET_TYPES = "(?:[Ss]treet|St\\.?|[Rr]oad|Rd\\.?|[Aa]venue|Ave\\.?|[Ll]ane|Ln\\.?|Drive|Dr\\.?|Way|[Ss]trasse|[Ss]traße|Weg|[Gg]asse|Boulevard|Blvd\\.?)";
+const ADDRESS_PATTERNS = [
+  `\\b(?:${VIA}|${ROMANCE_TYPES})${S}${NAMED},?${S}(?:n\\.?${S})?${HOUSE}\\b`,
+  `\\b\\d{1,5}(?:${S}(?:bis|ter)|[A-Za-z])?,?${S}${ROMANCE_TYPES}${S}${NAMED}`,
+  `\\b${HOUSE}[,.]?${S}\\p{L}${W}(?:${S}\\p{L}${W}){0,4}${S}${STREET_TYPES}(?![\\p{L}])`,
+  `\\b(?:\\p{Lu}${W}(?:${S}\\p{L}${W}){0,4}|\\p{L}${W})${S}${STREET_TYPES}${S}${HOUSE}\\b`
+].map((source) => new RegExp(source, "gu"));
+
+const either = (words) => words.flatMap((word) => [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()]).join("|");
+const NAME_LABELS = either([
+  "name", "full name", "first name", "last name", "surname", "client", "customer", "patient", "employee",
+  "vorname", "nachname", "mandant", "mandantin", "klient", "klientin", "patientin", "kunde", "kundin",
+  "nome", "cognome", "nome e cognome", "cliente", "paziente", "nom", "prénom"
+]);
+const NAME_TITLES = "Mr\\.?|Mrs\\.?|Ms\\.?|Miss|Dr\\.?|Prof\\.?|Herr|Frau|Mme|M\\.|Me|Monsieur|Madame|Avv\\.?|Sig\\.?|Sig\\.ra|Sig\\.na|Signor|Signora|Dott\\.?|Dott\\.ssa|Ing\\.?|Arch\\.?";
+const FULL_NAME = `\\p{Lu}[\\p{L}'’-]{1,60}(?:${S}\\p{Lu}[\\p{L}'’-]{1,60}){0,3}`;
+const TITLED_NAME = new RegExp(`(?<![\\p{L}\\p{N}])(?:${NAME_TITLES})${S}(${FULL_NAME})`, "dgu");
+const LABELED_NAME = new RegExp(`(?<![\\p{L}\\p{N}])(?:${NAME_LABELS})\\s{0,3}:\\s{0,5}(${FULL_NAME})`, "dgu");
+const COMPANY = new RegExp(
+  `(?<![\\p{L}\\p{N}])\\p{Lu}[\\p{L}&'’.-]{0,60}(?:${S}\\p{Lu}[\\p{L}&'’.-]{0,60}){0,5}${S}(?:AG|GmbH|Sàrl|SA|SNC|Sagl|Ltd\\.?|LLC|Inc\\.?|Corp\\.?|PLC)(?![\\p{L}\\p{N}])`,
+  "gu"
+);
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const ALIAS = /⟦PSH_[A-Z0-9_]+_[A-Za-z0-9_-]{16}⟧/g;
+
 export function detectSensitiveSpans(text, rawSettings = DEFAULT_SETTINGS) {
   const settings = cloneSettings(rawSettings);
   if (!text) return [];
+  const reserved = rangesOf(text, ALIAS);
   const spans = [];
-  const reservedSpans = [];
-  const reservedPattern = /⟦PSH_[A-Z0-9_]+_[A-Za-z0-9_-]{16}⟧/g;
-  for (const match of text.matchAll(reservedPattern)) {
-    reservedSpans.push({ start: match.index, end: match.index + match[0].length });
-  }
+  const numeric = [];
 
-  addMatches(spans, text, /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,63}\b/gi, "EMAIL", "contact", settings);
-  addMatches(spans, text, /(?:\+|00)\d[\d ().-]{6,}\d|\b0\d{1,3}[\s.-]\d{2,4}[\s.-]\d{2,4}(?:[\s.-]\d{2,4})?\b/g, "PHONE", "contact", settings, 0, validPhone);
+  // Rules that only look at digits would otherwise hit message and conversation IDs.
+  addMatches(numeric, text, /\+\d[\d ().-]{6,24}\d|(?<![\d.,])00\d[\d ().-]{6,24}\d|\b0\d{1,3}[\s.-]\d{2,4}[\s.-]\d{2,4}(?:[\s.-]\d{2,4})?\b/g, "PHONE", "contact", settings, 0, validPhone);
+  addCardMatches(numeric, text, settings);
+  addMatches(numeric, text, /\b756(?:[.\s-]?\d){10}\b/g, "NATIONAL_ID", "identity", settings, 0, validAhv);
+  addMatches(numeric, text, /(?<!\d)[1-9](?:[\s/-]?\d){10}(?!\d)/g, "NATIONAL_ID", "identity", settings, 0, validGermanSteuerId);
+  const uuids = numeric.length ? rangesOf(text, UUID) : [];
+  spans.push(...(uuids.length ? numeric.filter((span) => !overlapping(span, uuids).length) : numeric));
+
+  const urlPasswords = [];
+  addMatches(urlPasswords, text, /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,64}:([^\s@/]{3,128})@/dgi, "SECRET", "credentials", settings, 1);
+  spans.push(...urlPasswords);
+  const passwordStarts = new Set(urlPasswords.map((span) => span.start));
+
+  addMatches(spans, text, /(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,63}\b/gi, "EMAIL", "contact", settings, 0, (value, match) => !passwordStarts.has(match.index));
   addIbanMatches(spans, text, settings);
-  addMatches(spans, text, /\b(?:\d[ -]*?){13,19}\b/g, "PAYMENT_CARD", "financial", settings, 0, validLuhn);
-  addMatches(spans, text, /\b756(?:[.\s-]?\d){10}\b/g, "NATIONAL_ID", "identity", settings, 0, validAhv);
   addMatches(spans, text, /\b[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]\b/gi, "NATIONAL_ID", "identity", settings, 0, validCodiceFiscale);
-  addMatches(spans, text, /(?<!\d)[1-9](?:[\s/-]?\d){10}(?!\d)/g, "NATIONAL_ID", "identity", settings, 0, validGermanSteuerId);
   addMatches(spans, text, /\bCHE[\s-]?\d{3}[.\s]?\d{3}[.\s]?\d{3}(?:\s*(?:MWST|TVA|IVA|HR))?\b/gi, "TAX_ID", "companies", settings, 0, validSwissUid);
-  addMatches(spans, text, /\b(?:passport|pass(?:port)? no\.?|national id|identity no\.?|avs|ahv|ssn|social security)\s*[:#-]?\s*([A-Z0-9][A-Z0-9.-]{4,24})/gi, "IDENTITY", "identity", settings, 1);
-  addMatches(spans, text, /\b(?:date of birth|birth date|dob|geboren(?: am)?|geburtsdatum|date de naissance|nato(?: il)?|data di nascita)\s*[:#-]?\s*((?:\d{1,2}[./-]){2}\d{2,4}|\d{4}-\d{2}-\d{2})/gi, "DATE_OF_BIRTH", "identity", settings, 1);
-  addMatches(spans, text, /\b(?:password|passwort|mot de passe|api[_ -]?key|access[_ -]?token|secret|recovery[_ -]?code|bearer)\s*[:=]\s*["']?([^\s,"']{6,})/gi, "SECRET", "credentials", settings, 1);
-  addMatches(spans, text, /\bBearer\s+([A-Za-z0-9._~+/=-]{12,})/gi, "ACCESS_TOKEN", "credentials", settings, 1);
-  addMatches(spans, text, /\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, "API_KEY", "credentials", settings);
-  addMatches(spans, text, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "ACCESS_TOKEN", "credentials", settings);
-  addMatches(spans, text, /-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g, "PRIVATE_KEY", "credentials", settings);
+  addMatches(spans, text, /\b(?:passport|pass(?:port)? no\.?|national id|identity no\.?|avs|ahv|ssn|social security)\s{0,5}[:#-]?\s{0,5}([A-Z0-9][A-Z0-9.-]{4,24})/dgi, "IDENTITY", "identity", settings, 1, (value) => /\d/.test(value));
+  addMatches(spans, text, /\b(?:date of birth|birth date|dob|geboren(?: am)?|geburtsdatum|date de naissance|né(?:e)? le|nat[oa](?: il)?|data di nascita)\s{0,5}[:#-]?\s{0,5}((?:\d{1,2}[./-]){2}\d{2,4}|\d{4}-\d{2}-\d{2})/dgi, "DATE_OF_BIRTH", "identity", settings, 1);
+  addMatches(spans, text, /\b(?:password|passwort|mot de passe|api[_ -]?key|access[_ -]?token|secret|recovery[_ -]?code|bearer)\s{0,5}[:=]\s{0,5}["']?([^\s,"']{6,})/dgi, "SECRET", "credentials", settings, 1, (value) => !CODE_REFERENCE.test(value));
+  addMatches(spans, text, /\bBearer\s{1,5}([A-Za-z0-9._~+/=-]{12,})/dgi, "ACCESS_TOKEN", "credentials", settings, 1);
+  addMatches(spans, text, /\b(?:sk-[A-Za-z0-9_-]{16,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,}|AIza[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|A(?:KIA|SIA)[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{40,}|hf_[A-Za-z0-9]{20,}|xox[abeprs]-[A-Za-z0-9-]{10,})/g, "API_KEY", "credentials", settings);
+  addMatches(spans, text, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "ACCESS_TOKEN", "credentials", settings);
+  addMatches(spans, text, /-----BEGIN ([A-Z ]{0,30}PRIVATE KEY)-----[\s\S]{1,20000}?-----END \1-----/g, "PRIVATE_KEY", "credentials", settings);
   addMatches(spans, text, /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "IP_ADDRESS", "network", settings, 0, validIpv4);
-  addMatches(spans, text, /(^|\s)(@[A-Za-z0-9_][A-Za-z0-9_.-]{2,31})\b/g, "USERNAME", "network", settings, 2);
-  addMatches(spans, text, /\b(?:Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Prof\.?|Herr|Frau|Mme|M\.|Me|Avv\.?)\s+([A-ZÀ-ÖØ-Þ][\p{L}'’-]+(?:\s+[A-ZÀ-ÖØ-Þ][\p{L}'’-]+){0,3})/gu, "PERSON", "names", settings, 1);
-  addMatches(spans, text, /\b(?:name|client|customer|patient|employee|mandant(?:in)?|klient(?:in)?|cliente|nom)\s*:\s*([A-ZÀ-ÖØ-Þ][\p{L}'’-]+(?:\s+[A-ZÀ-ÖØ-Þ][\p{L}'’-]+){0,3})/giu, "PERSON", "names", settings, 1);
-  addMatches(spans, text, /\b([A-ZÀ-ÖØ-Þ][\p{L}&'’.-]*(?:\s+[A-ZÀ-ÖØ-Þ][\p{L}&'’.-]*){0,5}\s+(?:AG|GmbH|Sàrl|SA|Sagl|Ltd\.?|LLC|Inc\.?|Corp\.?|PLC))\b/gu, "COMPANY", "companies", settings, 1);
-  addMatches(spans, text, /\b([\p{L}'’.-]{2,}(?:strasse|straße|weg|gasse)\s+\d{1,5}[A-Za-z]?)\b/giu, "ADDRESS", "addresses", settings, 1);
-  addMatches(spans, text, /\b(\d{1,5}[A-Za-z]?[,.]?\s+[\p{L}][\p{L}'’.-]*(?:\s+[\p{L}][\p{L}'’.-]*){0,4}\s+(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Lane|Ln\.?|Drive|Dr\.?|Way|Strasse|Straße|Weg|Gasse|Rue|Chemin|Via|Viale|Piazza)|[\p{L}][\p{L}'’.-]*(?:\s+[\p{L}][\p{L}'’.-]*){0,4}\s+(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Lane|Ln\.?|Drive|Dr\.?|Way|Strasse|Straße|Weg|Gasse|Rue|Chemin|Via|Viale|Piazza)\s+\d{1,5}[A-Za-z]?)\b/giu, "ADDRESS", "addresses", settings, 1);
+  addMatches(spans, text, /(?<![\w:.])[0-9a-f:]{6,39}(?![\w:])/gi, "IP_ADDRESS", "network", settings, 0, validIpv6);
+  addMatches(spans, text, /(?:^|\s)(@[A-Za-z0-9_][A-Za-z0-9_.-]{2,31})\b(?![\w.-]*\/)/dg, "USERNAME", "network", settings, 1, (value) => !CODE_ANNOTATIONS.test(value));
+  addMatches(spans, text, TITLED_NAME, "PERSON", "names", settings, 1);
+  addMatches(spans, text, LABELED_NAME, "PERSON", "names", settings, 1, (value) => !TYPE_NAMES.test(value));
+  addMatches(spans, text, COMPANY, "COMPANY", "companies", settings);
+  addMatches(spans, text, /\b[\p{L}'’.-]{2,60}(?:strasse|straße|weg|gasse)\s{1,3}\d{1,5}[A-Za-z]?\b/giu, "ADDRESS", "addresses", settings);
+  for (const pattern of ADDRESS_PATTERNS) {
+    addMatches(spans, text, pattern, "ADDRESS", "addresses", settings, 0, (value) => !NOT_A_STREET.test(value));
+  }
 
   for (const term of settings.customTerms) {
     const trimmed = typeof term === "string" ? term.trim() : "";
@@ -270,38 +389,64 @@ export function detectSensitiveSpans(text, rawSettings = DEFAULT_SETTINGS) {
     }
   }
 
-  return mergeSpans(spans).filter(
-    (span) => !reservedSpans.some((reserved) => span.start < reserved.end && span.end > reserved.start)
-  );
+  return mergeSpans(outsideAliases(spans, text, reserved));
+}
+
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+// Every place where one of the values appears. A pasted list can hold thousands of
+// different values, and searching the text once for each would take seconds.
+function* occurrences(text, values) {
+  if (values.size <= 50) {
+    for (const value of values.keys()) {
+      for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) yield [at, value];
+    }
+    return;
+  }
+  const lengthsByStart = new Map();
+  for (const value of values.keys()) {
+    const start = value.slice(0, 2);
+    if (!lengthsByStart.has(start)) lengthsByStart.set(start, new Set());
+    lengthsByStart.get(start).add(value.length);
+  }
+  for (let at = 0; at < text.length; at += 1) {
+    for (const length of lengthsByStart.get(text.slice(at, at + 2)) ?? []) {
+      const value = text.slice(at, at + length);
+      if (values.has(value)) yield [at, value];
+    }
+  }
 }
 
 export async function anonymizeText(text, aliasFor, rawSettings = DEFAULT_SETTINGS) {
   const spans = detectSensitiveSpans(text, rawSettings);
   if (!spans.length) return { text, aliases: [] };
 
-  const expanded = [...spans];
+  // A value found once is replaced everywhere, also where no rule matches it.
+  const values = new Map();
   for (const span of spans) {
     const value = text.slice(span.start, span.end);
-    let offset = 0;
-    while ((offset = text.indexOf(value, offset)) !== -1) {
-      expanded.push({ start: offset, end: offset + value.length, label: span.label });
-      offset += value.length;
-    }
+    if (!values.has(value)) values.set(value, span.label);
+  }
+  const repeated = [];
+  for (const [offset, value] of occurrences(text, values)) {
+    const end = offset + value.length;
+    // "Li" must not rewrite "Limits"; "Müller" must still cover "Müllers".
+    if (value.length < 4
+      && (WORD_CHARACTER.test(text[offset - 1] ?? "") || WORD_CHARACTER.test(text[end] ?? ""))) continue;
+    repeated.push({ start: offset, end, label: values.get(value) });
   }
 
-  const replacements = [];
-  for (const span of mergeSpans(expanded)) {
-    const value = text.slice(span.start, span.end);
-    replacements.push({ ...span, value, placeholder: await aliasFor(span.label, value) });
+  const aliases = new Set();
+  const output = [];
+  let position = 0;
+  for (const span of mergeSpans([...spans, ...outsideAliases(repeated, text, rangesOf(text, ALIAS))])) {
+    const alias = await aliasFor(span.label, text.slice(span.start, span.end));
+    aliases.add(alias);
+    output.push(text.slice(position, span.start), alias);
+    position = span.end;
   }
-  let output = text;
-  for (const replacement of replacements.slice().reverse()) {
-    output = output.slice(0, replacement.start) + replacement.placeholder + output.slice(replacement.end);
-  }
-  return {
-    text: output,
-    aliases: [...new Set(replacements.map((replacement) => replacement.placeholder))]
-  };
+  output.push(text.slice(position));
+  return { text: output.join(""), aliases: [...aliases] };
 }
 
 async function visitJsonStrings(value, aliasFor, settings, state) {

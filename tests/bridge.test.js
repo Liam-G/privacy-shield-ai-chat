@@ -233,3 +233,37 @@ test("blocks synchronous XHR requests to provider hosts", () => {
   xhr.open("POST", "https://claude.ai/api/append_message", false);
   assert.throws(() => xhr.send("{}"), /synchronous/i);
 });
+
+test("Le Chat tRPC calls count as chat requests, so unreadable bodies are not skipped", async () => {
+  const seen = [];
+  const env = createBridgeSandbox("https://chat.mistral.ai/chat", async (detail) => {
+    seen.push(detail);
+    return { ok: false, error: "blocked" };
+  });
+  await assert.rejects(env.sandbox.window.fetch("https://chat.mistral.ai/api/trpc/message.newChat", {
+    method: "POST",
+    body: new env.MockBlob(["{}"])
+  }), /blocked/);
+  assert.equal(seen[0].bodyKind, "unreadable");
+  assert.equal(env.fetchCalls.length, 0);
+});
+
+test("uploads that go around the chat hosts are still announced", async () => {
+  const seen = [];
+  const answer = async (detail) => { seen.push(detail); return { ok: false, error: "blocked" }; };
+  const chatgpt = createBridgeSandbox("https://chatgpt.com/", answer);
+  await assert.rejects(chatgpt.sandbox.window.fetch("https://chatgpt.com/backend-api/files", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ file_name: "a.pdf" })
+  }), /blocked/);
+  const gemini = createBridgeSandbox("https://gemini.google.com/app", answer);
+  await assert.rejects(gemini.sandbox.window.fetch("https://content-push.googleapis.com/upload", {
+    method: "POST",
+    body: "File name: a.pdf"
+  }), /blocked/);
+  assert.deepEqual(seen.map((detail) => detail.bodyKind), ["upload-start", "upload"]);
+  // The same host is none of our business on the other providers.
+  await chatgpt.sandbox.window.fetch("https://content-push.googleapis.com/upload", { method: "POST", body: "x" });
+  assert.equal(seen.length, 2);
+});

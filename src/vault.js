@@ -10,8 +10,10 @@ import {
 export const SETTINGS_KEY = "privacyShieldSettings";
 export const VAULT_KEY = "privacyShieldVaultV1";
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
-export const MAX_VAULT_ENTRIES = 2000;
+export const MAX_VAULT_ENTRIES = 10_000;
 export const DEFAULT_VAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Restoring happens on every render. Recording each use would rewrite the whole vault.
+export const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 export const MAX_CUSTOM_TERMS = 100;
 export const MAX_CUSTOM_TERM_LENGTH = 200;
 export const MAX_TOKENS_PER_LOOKUP = 500;
@@ -25,6 +27,9 @@ export const ALLOWED_HOSTS = new Set([
 ]);
 
 export const TOKEN_PATTERN = new RegExp(`^${TOKEN_PATTERN_SOURCE}$`);
+
+// Hosts that only receive file uploads from a provider page.
+const UPLOAD_HOSTS = new Map([["content-push.googleapis.com", "google"]]);
 
 export function providerFamily(hostname) {
   if (hostname === "chatgpt.com" || hostname === "chat.openai.com") return "openai";
@@ -46,6 +51,7 @@ export function completeSettings(raw = {}) {
   return {
     enabled: source.enabled !== false,
     failClosed: source.failClosed !== false,
+    blockUploads: source.blockUploads !== false,
     retention: source.retention === "persistent" ? "persistent" : "session",
     maxVaultEntries,
     customTerms: Array.isArray(source.customTerms)
@@ -56,6 +62,15 @@ export function completeSettings(raw = {}) {
           .slice(0, MAX_CUSTOM_TERMS)
       : [],
     categories
+  };
+}
+
+// "Keep on this device" means until the person clears it: an expired or missing
+// mapping leaves an alias in an old conversation that can never be read again.
+export function vaultOptionsFor(areaName, settings) {
+  return {
+    maxEntries: settings.maxVaultEntries,
+    ttlMs: areaName === "local" ? 0 : DEFAULT_VAULT_TTL_MS
   };
 }
 
@@ -221,9 +236,11 @@ export class IndexedVault {
   }
 
   _touch(entry, timestamp) {
-    entry.lastUsedAt = timestamp;
+    const stale = timestamp - entry.lastUsedAt >= TOUCH_INTERVAL_MS;
+    if (stale) entry.lastUsedAt = timestamp;
     this.byPlaceholder.delete(entry.placeholder);
     this.byPlaceholder.set(entry.placeholder, entry);
+    return stale;
   }
 
   pruneExpired(timestamp = this.now()) {
@@ -271,8 +288,8 @@ export class IndexedVault {
     const normalized = normalizeValue(value);
     const existing = this.byScopeValue.get(scopeValueKey(scope, normalized));
     if (existing) {
-      this._touch(existing, timestamp);
-      return { placeholder: existing.placeholder, created: false, touched: true };
+      const touched = this._touch(existing, timestamp);
+      return { placeholder: existing.placeholder, created: false, touched };
     }
 
     const created = {
@@ -290,21 +307,23 @@ export class IndexedVault {
     return { placeholder: created.placeholder, created: true, touched: true };
   }
 
-  resolveTokens(tokens, timestamp = this.now()) {
+  // With `family`, only aliases created on that provider are resolved, so text
+  // copied from one provider is not revealed to the page of another.
+  resolveTokens(tokens, timestamp = this.now(), family = null) {
     const replacements = {};
     let touched = false;
     for (const token of tokens) {
       if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) continue;
       const entry = this.byPlaceholder.get(token);
       if (!entry) continue;
+      if (family && providerFamily(entry.scope.split(":", 1)[0]) !== family) continue;
       if (this.ttlMs > 0 && timestamp - entry.lastUsedAt > this.ttlMs) {
         this._removeEntry(entry);
         touched = true;
         continue;
       }
-      this._touch(entry, timestamp);
+      if (this._touch(entry, timestamp)) touched = true;
       replacements[token] = entry.value;
-      touched = true;
     }
     return { replacements, touched };
   }
@@ -391,7 +410,9 @@ export async function sanitizePayload({
   } catch {
     throw new Error("Privacy Shield rejected an invalid target URL.");
   }
-  if (target.protocol !== "https:" || providerFamily(target.hostname) !== providerFamily(page.hostname)) {
+  const targetFamily = providerFamily(target.hostname)
+    ?? (uploadRequest ? UPLOAD_HOSTS.get(target.hostname) : null);
+  if (target.protocol !== "https:" || !targetFamily || targetFamily !== providerFamily(page.hostname)) {
     throw new Error("Privacy Shield rejected a cross-origin or unsupported target URL.");
   }
   if (String(method).toUpperCase() !== "POST") {
@@ -400,17 +421,21 @@ export async function sanitizePayload({
 
   const current = completeSettings(settings);
   if (!current.enabled) {
-    return { ok: true, body, aliases: [], inspected: 0, disabled: true, vaultChanged: false };
+    return { ok: true, passThrough: true, body, aliases: [], inspected: 0, disabled: true, vaultChanged: false };
   }
 
-  if (bodyKind === "upload" || uploadRequest) {
-    if (current.failClosed) {
-      const error = new Error(
-        "Privacy Shield blocked an unscanned file upload (fail-closed is enabled). Disable Fail closed to allow unscanned uploads."
-      );
-      error.code = "UPLOAD_BLOCKED";
-      throw error;
-    }
+  // ChatGPT announces a file with a small JSON request, then sends the content to
+  // a storage host that this extension has no access to.
+  const uploadStart = bodyKind === "upload-start";
+  const upload = bodyKind === "upload" || uploadRequest;
+  if ((upload || uploadStart) && current.blockUploads) {
+    const error = new Error(
+      "Privacy Shield blocked a file upload because it cannot scan files. Turn off Block file uploads in the popup to allow it."
+    );
+    error.code = "UPLOAD_BLOCKED";
+    throw error;
+  }
+  if (upload) {
     return {
       ok: true,
       passThrough: true,
@@ -472,6 +497,7 @@ export async function sanitizePayload({
 
   return {
     ...result,
+    ...(uploadStart ? { warning: "upload_not_scanned" } : {}),
     scope,
     vaultChanged
   };

@@ -12,6 +12,7 @@ const categoryLabels = {
 const elements = {
   enabled: document.querySelector("#enabled"),
   failClosed: document.querySelector("#failClosed"),
+  blockUploads: document.querySelector("#blockUploads"),
   retention: document.querySelector("#retention"),
   customTerms: document.querySelector("#customTerms"),
   categories: document.querySelector("#categories"),
@@ -85,6 +86,7 @@ function renderScopes(vault) {
 function render(settings, mappings, vault) {
   elements.enabled.checked = settings.enabled;
   elements.failClosed.checked = settings.failClosed;
+  elements.blockUploads.checked = settings.blockUploads;
   elements.retention.value = settings.retention;
   elements.customTerms.value = settings.customTerms.join("\n");
   elements.categories.replaceChildren();
@@ -97,7 +99,7 @@ function render(settings, mappings, vault) {
     item.append(checkbox, document.createTextNode(label));
     elements.categories.appendChild(item);
   }
-  const maxEntries = vault?.maxEntries ?? settings.maxVaultEntries ?? 2000;
+  const maxEntries = vault?.maxEntries ?? settings.maxVaultEntries ?? 10000;
   elements.summary.textContent = settings.enabled
     ? `Active · ${mappings} / ${maxEntries} mapping${mappings === 1 ? "" : "s"}`
     : "Protection is paused";
@@ -120,6 +122,7 @@ elements.save.addEventListener("click", async () => {
   const settings = {
     enabled: elements.enabled.checked,
     failClosed: elements.failClosed.checked,
+    blockUploads: elements.blockUploads.checked,
     retention: elements.retention.value,
     customTerms: elements.customTerms.value.split("\n").map((term) => term.trim()).filter(Boolean),
     categories

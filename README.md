@@ -16,7 +16,7 @@ cleartext browser UI ← local restoration ← ⟦PSH_EMAIL_A1b2…⟧ ← respo
 - **No servers.** No remote service, analytics, telemetry, or third-party code.
 - **Minimal permissions.** Only `storage`. Runs exclusively on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, and `chat.mistral.ai`.
 - **Reversible, locally.** The bounded LRU alias vault stays in extension storage on your device, with per-conversation scope clearing.
-- **Fail-closed.** If a chat request (JSON or Gemini `f.req` form-urlencoded) or file upload cannot be inspected, it is blocked by default — or clearly flagged when Fail closed is off.
+- **Fail-closed.** A chat request (JSON or Gemini `f.req` form-urlencoded) that cannot be inspected is blocked by default. File uploads, which can never be inspected, have their own switch: blocked by default, or sent with a visible warning.
 
 ## Install
 
@@ -32,10 +32,10 @@ cleartext browser UI ← local restoration ← ⟦PSH_EMAIL_A1b2…⟧ ← respo
 ## How it works
 
 1. `src/page-bridge.js` wraps `fetch` and `XMLHttpRequest` in the page world, handing JSON POSTs and Gemini `application/x-www-form-urlencoded` (`f.req`) payloads to the extension before they leave the browser, and flagging `FormData`/`Blob`/binary uploads on known upload or chat endpoints.
-2. `src/background.js` and `src/vault.js` run `src/anonymizer.js` over the request, maintain an O(1)-indexed bounded LRU/TTL alias vault (`MAX_VAULT_ENTRIES = 2000`), and return the rewritten body.
-3. `src/content.js` restores aliases non-destructively in place on rendered `Text` nodes (preserving React Fiber references during streaming and reconciliation) and intercepts `copy` events so copying text always yields clean restored cleartext.
+2. `src/background.js` and `src/vault.js` run `src/anonymizer.js` over the request, keep the alias vault (up to 10,000 entries, oldest unused dropped first), and return the rewritten body.
+3. `src/content.js` restores aliases non-destructively in place on rendered `Text` nodes (preserving React Fiber references during streaming and reconciliation) and restores aliases in text you select and copy. A provider's own **Copy** button reads its internal state and may still give you the alias.
 
-Aliases are random, stable within a conversation, and never included in a request.
+Aliases are random and stable within a conversation. The table that maps them back is never included in a request, and an alias is only restored on the provider where it was created.
 
 ## What is detected
 
@@ -43,8 +43,8 @@ Aliases are random, stable within a conversation, and never included in a reques
 - checksum-valid IBANs (including multi-space, tab, and line-break formatting), payment cards (Luhn);
 - checksum-valid national & tax IDs: Swiss AHV numbers, Italian Codice Fiscale (including omocodia), German Steuer-ID (ISO 7064 Mod 11,10), and Swiss UID / MWST (modulo-11);
 - labeled identity numbers and dates of birth;
-- titled or labeled names, companies with a legal form, street addresses;
-- IPv4 addresses, API keys (OpenAI, Anthropic `sk-ant-`, Stripe, Google, AWS, GitHub, GitLab `glpat-`, HuggingFace `hf_`, Slack), bearer/JWT tokens, private keys, labeled passwords;
+- titled or labeled names, companies with a legal form, English, German, Italian, and French street addresses;
+- IPv4 and IPv6 addresses, API keys (OpenAI, Anthropic, Stripe, Google, AWS, GitHub, GitLab, npm, PyPI, Hugging Face, Slack), bearer/JWT tokens, private keys, labeled passwords, passwords inside connection URLs;
 - custom terms entered under **Always replace**.
 
 Each category can be toggled in the popup, and individual conversation scopes can be cleared independently.
@@ -52,11 +52,11 @@ Each category can be toggled in the popup, and individual conversation scopes ca
 ## Limitations
 
 - **Rule-based detection.** Unlabeled names or unusual formats may be missed. Add them under **Always replace**.
-- **Typed text only.** File uploads, images, voice, connectors, and tools cannot be scanned. With **Fail closed** enabled, detected file/binary uploads on chat or upload endpoints are blocked (`Upload blocked`); when disabled, a non-silent **File upload not scanned** warning badge is shown.
+- **Typed text only.** Files, images, voice, connectors, and tools cannot be scanned. **Block file uploads** is on by default (`Upload blocked`); when you turn it off, files are sent and a **File upload not scanned** badge is shown. Upload detection relies on the providers' current endpoints and can miss a new one.
 - **Transport coverage.** JSON and `application/x-www-form-urlencoded` `fetch`/XHR POSTs are inspected. WebSocket, Beacon, and workers are not. Check for the **Checked** badge after sending.
 - **ChatGPT autocomplete** drafts are intercepted and sanitized before leaving the browser.
 - **Streaming.** A partial alias may be visible briefly while a reply streams before completing.
-- **Provider page trust.** A compromised provider page sees your keystrokes before any request exists.
+- **Provider page trust.** The provider's page sees your keystrokes before any request exists, and restored values are ordinary text in that page, so its scripts can read them. The extension controls what chat requests contain, not what a page could do on purpose.
 
 ## Development
 
@@ -66,6 +66,7 @@ No build step, no runtime dependencies. Node 20 or newer.
 npm test          # anonymizer, vault, page-bridge, and content-script unit tests
 npm run check     # manifest, CSP, asset, and dangerous-sink checks
 npm run verify    # run all tests + extension checks
+npm run test:e2e  # load the extension into real Chromium (npm install, then npx playwright-core install chromium)
 npm run package   # build dist/privacy-shield-ai-chat-<version>.zip
 ```
 

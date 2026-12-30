@@ -13,6 +13,13 @@
     "chat.mistral.ai"
   ]);
 
+  // Gemini sends file contents to a separate host.
+  const UPLOAD_HOSTS = new Map([["gemini.google.com", "content-push.googleapis.com"]]);
+
+  function isUploadHost(url) {
+    return UPLOAD_HOSTS.get(location.hostname) === url.hostname;
+  }
+
   function providerUrl(rawUrl, method) {
     if (String(method || "GET").toUpperCase() !== "POST") return null;
     let url;
@@ -21,7 +28,7 @@
     } catch {
       return null;
     }
-    return url.protocol === "https:" && ALLOWED_HOSTS.has(url.hostname) ? url : null;
+    return url.protocol === "https:" && (ALLOWED_HOSTS.has(url.hostname) || isUploadHost(url)) ? url : null;
   }
 
   function isKnownChatRequest(url) {
@@ -36,7 +43,7 @@
       return /\/_\/BardChatUi\/data\/(?:.*\/StreamGenerate|batchexecute)(?:\/|$)/.test(url.pathname);
     }
     if (url.hostname === "chat.mistral.ai") {
-      return /\/api\/(?:chat|trpc\/(?:message|chat)\.|conversations(?:\/[^/]+)?\/(?:messages|completion|chat)|v1\/chat)(?:\/|$)/.test(url.pathname);
+      return /\/api\/(?:chat|trpc\/(?:message|chat)\.[\w.,-]+|conversations(?:\/[^/]+)?\/(?:messages|completion|chat)|v1\/chat)(?:\/|$)/.test(url.pathname);
     }
     return false;
   }
@@ -52,7 +59,14 @@
     return false;
   }
 
+  // The file itself then goes to a storage host with PUT, out of reach from here.
+  function isUploadStart(url) {
+    return (url.hostname === "chatgpt.com" || url.hostname === "chat.openai.com")
+      && /^\/backend-(?:api|alt|anon)\/files\/?$/.test(url.pathname);
+  }
+
   function isUploadRequest(url) {
+    if (isUploadHost(url)) return true;
     if (url.hostname === "chatgpt.com" || url.hostname === "chat.openai.com") {
       return /\/backend-(?:api|alt|anon)\/files(?:\/|$)/.test(url.pathname)
         || /\/upload(?:\/|$)/.test(url.pathname);
@@ -126,52 +140,31 @@
       if (!normalizedContentType) normalizedContentType = "application/x-www-form-urlencoded";
     }
 
-    if (isBinaryOrFormData(normalizedBody, normalizedContentType)) {
-      if (knownChatRequest || uploadEndpoint) {
-        const res = await askExtension({
-          url: parsedUrl.href,
-          method: String(method),
-          body: null,
-          contentType: normalizedContentType,
-          bodyKind: "upload",
-          knownChatRequest,
-          uploadRequest: true
-        });
-        return res.passThrough ? null : res;
-      }
-      return null;
-    }
+    const ask = async (bodyKind, sentBody, uploadRequest = false) => {
+      const reply = await askExtension({
+        url: parsedUrl.href,
+        method: String(method),
+        body: sentBody,
+        contentType: normalizedContentType,
+        bodyKind,
+        knownChatRequest,
+        uploadRequest
+      });
+      return reply.passThrough ? null : reply;
+    };
 
-    if (typeof normalizedBody !== "string") {
-      if (knownChatRequest) {
-        const res = await askExtension({
-          url: parsedUrl.href,
-          method: String(method),
-          body: null,
-          contentType: normalizedContentType,
-          bodyKind: "unreadable",
-          knownChatRequest,
-          uploadRequest: uploadEndpoint
-        });
-        return res.passThrough ? null : res;
-      }
-      return null;
-    }
+    const readable = typeof normalizedBody === "string" && !isBinaryOrFormData(normalizedBody, normalizedContentType);
+    const isJson = readable && looksLikeJson(normalizedBody, normalizedContentType);
+    const isForm = readable && looksLikeFormUrlEncoded(normalizedBody, normalizedContentType);
 
-    const isJson = looksLikeJson(normalizedBody, normalizedContentType);
-    const isForm = looksLikeFormUrlEncoded(normalizedBody, normalizedContentType);
+    if (isUploadStart(parsedUrl) && isJson) return ask("upload-start", normalizedBody);
+    if (uploadEndpoint && !isJson && !isForm) {
+      const empty = normalizedBody === undefined || normalizedBody === null || normalizedBody === "";
+      return empty && !isUploadHost(parsedUrl) ? null : ask("upload", null, true);
+    }
+    if (!readable) return knownChatRequest ? ask("unreadable", null) : null;
     if (!knownChatRequest && !isJson && !isForm) return null;
-
-    const bodyKind = isForm && !isJson ? "form" : "json";
-    const res = await askExtension({
-      url: parsedUrl.href,
-      method: String(method),
-      body: normalizedBody,
-      contentType: normalizedContentType,
-      bodyKind,
-      knownChatRequest
-    });
-    return res.passThrough ? null : res;
+    return ask(isForm && !isJson ? "form" : "json", normalizedBody);
   }
 
   if (typeof window !== "undefined" && window.fetch && !window.fetch[PATCHED]) {
@@ -185,8 +178,10 @@
 
       const contentType = new Headers(init?.headers || request?.headers).get("content-type") || "";
       let body = init?.body;
-      if (body === undefined && request && !/^(?:multipart\/form-data|application\/octet-stream)\b/i.test(contentType)) {
-        body = await request.clone().text();
+      if (body === undefined && request?.body !== null && request) {
+        // Read text only: decoding a file as text would make it look inspectable.
+        const text = /json|text|x-www-form-urlencoded/i.test(contentType) || !contentType;
+        body = text ? await request.clone().text() : request.body ?? request;
       }
       const result = await protectedBody(url, method, body, contentType);
       if (!result) return nativeFetch(input, init);

@@ -196,7 +196,7 @@ test("sanitizePayload enforces origin boundaries, Gemini form parsing, and fail-
     /blocked/i
   );
 
-  // Upload blocked when failClosed is on
+  // Upload blocked when blockUploads is on
   await assert.rejects(
     sanitizePayload({
       url: "https://chat.mistral.ai/api/files",
@@ -207,13 +207,13 @@ test("sanitizePayload enforces origin boundaries, Gemini form parsing, and fail-
       bodyKind: "upload",
       uploadRequest: true,
       tabId: 4,
-      settings: { ...DEFAULT_SETTINGS, failClosed: true },
+      settings: { ...DEFAULT_SETTINGS, blockUploads: true },
       vault
     }),
     (err) => err.code === "UPLOAD_BLOCKED"
   );
 
-  // Upload allowed with warning when failClosed is off
+  // Upload allowed with a warning when blockUploads is off
   const uploadWarn = await sanitizePayload({
     url: "https://chat.mistral.ai/api/files",
     pageUrl: "https://chat.mistral.ai/chat/12345678",
@@ -223,7 +223,7 @@ test("sanitizePayload enforces origin boundaries, Gemini form parsing, and fail-
     bodyKind: "upload",
     uploadRequest: true,
     tabId: 4,
-    settings: { ...DEFAULT_SETTINGS, failClosed: false },
+    settings: { ...DEFAULT_SETTINGS, blockUploads: false },
     vault
   });
   assert.equal(uploadWarn.ok, true);

@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.1] - 2026-12-30
+
+Fixes for 0.3.0. Update before using it: the first three lost data or let it through.
+
+- **Data loss on upgrade.** 0.3.0 dropped mappings kept "on this device" after 7 days without use and beyond 2,000 entries, so aliases in older conversations could never be restored. They no longer expire, and the limit is 10,000 again.
+- **Empty uploads.** With the extension paused, files were sent to the provider without content.
+- **Card numbers followed by an expiry date or CVV** were not detected.
+- **Overlapping matches** could leave the end of a sensitive value in cleartext. They are now replaced together, also next to an existing alias.
+- **Uploads that go to a separate host** (ChatGPT, Gemini) were not noticed.
+- **Le Chat** tRPC requests were not recognized as chat requests, so unreadable ones were not blocked.
+- **Freezes.** A few kilobytes of dotted text took seconds to scan, and a log with one IP address on 2,000 lines took over 8 seconds.
+- **False positives.** Dates, millisecond timestamps, message IDs, `name: string` in code, npm scopes, and phrases such as "sent via" are left alone. Rewritten message IDs could make a request fail.
+- New **Block file uploads** switch, separate from Fail closed, on by default.
+- New detection: Italian and French street addresses, IPv6, passwords in connection URLs, Google OAuth, npm, PyPI, and more GitHub and Stripe keys, Italian and German name labels and titles.
+- An alias is restored only on the provider where it was created.
+- Documented that restored values are readable by the provider's page.
+- End-to-end tests load the extension into Chromium against a React page.
+
 ## [0.3.0] - 2026-12-29
 
 - **Multi-provider expansion**: Added support for **Google Gemini** (`gemini.google.com`, including `application/x-www-form-urlencoded` `f.req` nested JSON payloads on `StreamGenerate` and `batchexecute`) and **Mistral Le Chat** (`chat.mistral.ai`) alongside ChatGPT and Claude.
